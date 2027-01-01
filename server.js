@@ -1,46 +1,66 @@
 
-const http = require("http");
-const fs = require("fs");
+const express = require("express");
 const path = require("path");
+const session = require("express-session");
+const MySQLStore = require("express-mysql-session")(session);
+
 const db = require("./db");
+const auth = require("./auth");
 
+const app = express();
 const PORT = 3000;
-const PUBLIC = path.join(__dirname, "public");
 
-// Send JSON response
-function send(res, status, data) {
-  res.writeHead(status, {
-    "Content-Type": "application/json"
-  });
-
-  res.end(JSON.stringify(data));
+// Check session secret
+if (!process.env.SESSION_SECRET) {
+  console.error("SESSION_SECRET is missing in .env");
+  process.exit(1);
 }
 
-// Read request body
-function readBody(req) {
-  return new Promise((resolve, reject) => {
-    let body = "";
+// JSON middleware
+app.use(express.json());
 
-    req.on("data", chunk => {
-      body += chunk;
-    });
+// Create MySQL session store
+const sessionStore = new MySQLStore({}, db);
 
-    req.on("end", () => {
-      try {
-        resolve(JSON.parse(body || "{}"));
-      } catch {
-        reject(new Error("Invalid JSON"));
-      }
-    });
+// Session middleware
+app.use(session({
+  name: "stockflow.sid",
 
-    req.on("error", reject);
-  });
-}
+  secret: process.env.SESSION_SECRET,
+
+  store: sessionStore,
+
+  resave: false,
+
+  saveUninitialized: false,
+
+  cookie: {
+    httpOnly: true,
+    secure: false,
+    sameSite: "strict",
+    maxAge: 8 * 60 * 60 * 1000
+  }
+}));
+
+// Serve existing frontend files
+app.use(express.static(
+  path.join(__dirname, "public")
+));
+
+// Authentication routes
+app.use("/api", auth.router);
+
+// Protect all product APIs
+app.use("/api/products", auth.requireLogin);
 
 // Validate product details
 function validateProduct(data) {
 
-  // Product name validation
+  if (!data || typeof data !== "object") {
+    return "Invalid product data";
+  }
+
+  // Validate name
   if (
     typeof data.name !== "string" ||
     !data.name.trim() ||
@@ -49,7 +69,7 @@ function validateProduct(data) {
     return "Product name must contain 1 to 15 characters";
   }
 
-  // Category validation
+  // Validate category
   if (
     typeof data.category !== "string" ||
     !data.category.trim() ||
@@ -58,16 +78,12 @@ function validateProduct(data) {
     return "Invalid category";
   }
 
-  // Check missing numeric values
+  // Validate numeric input types
   if (
-    data.price == null ||
-    data.quantity == null ||
+    !["number", "string"].includes(typeof data.price) ||
+    !["number", "string"].includes(typeof data.quantity) ||
     String(data.price).trim() === "" ||
-    String(data.quantity).trim() === "" ||
-    typeof data.price === "boolean" ||
-    typeof data.quantity === "boolean" ||
-    typeof data.price === "object" ||
-    typeof data.quantity === "object"
+    String(data.quantity).trim() === ""
   ) {
     return "Price and quantity are required";
   }
@@ -75,7 +91,7 @@ function validateProduct(data) {
   const price = Number(data.price);
   const quantity = Number(data.quantity);
 
-  // Price validation
+  // Validate price
   if (
     !Number.isFinite(price) ||
     price < 0 ||
@@ -84,7 +100,7 @@ function validateProduct(data) {
     return "Invalid price";
   }
 
-  // Quantity validation
+  // Validate quantity
   if (
     !Number.isInteger(quantity) ||
     quantity < 0 ||
@@ -96,213 +112,177 @@ function validateProduct(data) {
   return null;
 }
 
-// Create HTTP server
-const server = http.createServer(async (req, res) => {
+// Validate product ID
+function validId(id) {
+  return /^\d+$/.test(id) &&
+    Number.isSafeInteger(Number(id)) &&
+    Number(id) > 0;
+}
 
-  const url = new URL(
-    req.url,
-    `http://${req.headers.host}`
-  );
+// GET: Read all products
+// Admin and Staff
+app.get("/api/products", async (req, res) => {
 
-  const pathname = url.pathname;
+  try {
 
-  // LOGIN
-  if (
-    pathname === "/api/login" &&
-    req.method === "POST"
-  ) {
+    const [rows] = await db.query(
+      "SELECT * FROM products ORDER BY id DESC"
+    );
+
+    const products = rows.map(p => ({
+      ...p,
+      price: Number(p.price)
+    }));
+
+    res.json(products);
+
+  } catch (error) {
+
+    console.error(error.message);
+
+    res.status(500).json({
+      message: "Unable to load products"
+    });
+  }
+});
+
+// POST: Add new product
+// Admin and Staff
+app.post("/api/products", async (req, res) => {
+
+  try {
+
+    const error = validateProduct(req.body);
+
+    if (error) {
+      return res.status(400).json({
+        message: error
+      });
+    }
+
+    const name = req.body.name.trim();
+    const category = req.body.category.trim();
+
+    const price = Number(
+      Number(req.body.price).toFixed(2)
+    );
+
+    const quantity = Number(req.body.quantity);
+
+    const [result] = await db.execute(
+      `INSERT INTO products
+       (name, category, price, quantity)
+       VALUES (?, ?, ?, ?)`,
+      [name, category, price, quantity]
+    );
+
+    res.status(201).json({
+      id: result.insertId,
+      name,
+      category,
+      price,
+      quantity
+    });
+
+  } catch (error) {
+
+    console.error(error.message);
+
+    res.status(500).json({
+      message: "Unable to add product"
+    });
+  }
+});
+
+// PUT: Update product
+// Admin and Staff
+app.put("/api/products/:id", async (req, res) => {
+
+  try {
+
+    if (!validId(req.params.id)) {
+      return res.status(400).json({
+        message: "Invalid product ID"
+      });
+    }
+
+    const id = Number(req.params.id);
+
+    const error = validateProduct(req.body);
+
+    if (error) {
+      return res.status(400).json({
+        message: error
+      });
+    }
+
+    const name = req.body.name.trim();
+    const category = req.body.category.trim();
+
+    const price = Number(
+      Number(req.body.price).toFixed(2)
+    );
+
+    const quantity = Number(req.body.quantity);
+
+    const [result] = await db.execute(
+      `UPDATE products
+       SET name = ?,
+           category = ?,
+           price = ?,
+           quantity = ?
+       WHERE id = ?`,
+      [name, category, price, quantity, id]
+    );
+
+    if (result.affectedRows === 0) {
+
+      const [existing] = await db.execute(
+        "SELECT id FROM products WHERE id = ?",
+        [id]
+      );
+
+      if (existing.length === 0) {
+        return res.status(404).json({
+          message: "Product not found"
+        });
+      }
+    }
+
+    res.json({
+      id,
+      name,
+      category,
+      price,
+      quantity
+    });
+
+  } catch (error) {
+
+    console.error(error.message);
+
+    res.status(500).json({
+      message: "Unable to update product"
+    });
+  }
+});
+
+// DELETE: Delete product
+// Admin only
+app.delete(
+  "/api/products/:id",
+  auth.requireAdmin,
+  async (req, res) => {
+
     try {
-      const data = await readBody(req);
 
-      const username = String(data.username || "").trim();
-      const password = String(data.password || "");
-
-      if (
-        username === "admin" &&
-        password === "admin123"
-      ) {
-        return send(res, 200, {
-          success: true,
-          username: "admin"
+      if (!validId(req.params.id)) {
+        return res.status(400).json({
+          message: "Invalid product ID"
         });
       }
 
-      return send(res, 401, {
-        message: "Invalid username or password"
-      });
-
-    } catch (error) {
-      return send(res, 400, {
-        message: error.message
-      });
-    }
-  }
-
-  // GET: Read all products
-  if (
-    pathname === "/api/products" &&
-    req.method === "GET"
-  ) {
-    try {
-
-      const [rows] = await db.query(
-        "SELECT * FROM products ORDER BY id DESC"
-      );
-
-      // Convert MySQL DECIMAL values into numbers
-      const products = rows.map(p => ({
-        ...p,
-        price: Number(p.price)
-      }));
-
-      return send(res, 200, products);
-
-    } catch (error) {
-
-      console.error(error.message);
-
-      return send(res, 500, {
-        message: "Unable to load products"
-      });
-    }
-  }
-
-  // POST: Add new product
-  if (
-    pathname === "/api/products" &&
-    req.method === "POST"
-  ) {
-    try {
-
-      const data = await readBody(req);
-
-      const validationError = validateProduct(data);
-
-      if (validationError) {
-        return send(res, 400, {
-          message: validationError
-        });
-      }
-
-      const name = data.name.trim();
-      const category = data.category.trim();
-      const price = Number(
-        Number(data.price).toFixed(2)
-      );
-      const quantity = Number(data.quantity);
-
-      // Insert product into MySQL
-      const [result] = await db.execute(
-        `INSERT INTO products
-         (name, category, price, quantity)
-         VALUES (?, ?, ?, ?)`,
-        [name, category, price, quantity]
-      );
-
-      const newProduct = {
-        id: result.insertId,
-        name,
-        category,
-        price,
-        quantity
-      };
-
-      return send(res, 201, newProduct);
-
-    } catch (error) {
-
-      console.error(error.message);
-
-      return send(res, 500, {
-        message: "Unable to add product"
-      });
-    }
-  }
-
-  // Match /api/products/:id
-  const productRoute = pathname.match(
-    /^\/api\/products\/(\d+)$/
-  );
-
-  // PUT: Update existing product
-  if (
-    productRoute &&
-    req.method === "PUT"
-  ) {
-    try {
-
-      const id = Number(productRoute[1]);
-
-      const data = await readBody(req);
-
-      const validationError = validateProduct(data);
-
-      if (validationError) {
-        return send(res, 400, {
-          message: validationError
-        });
-      }
-
-      const name = data.name.trim();
-      const category = data.category.trim();
-      const price = Number(
-        Number(data.price).toFixed(2)
-      );
-      const quantity = Number(data.quantity);
-
-      // Update product in MySQL
-      const [result] = await db.execute(
-        `UPDATE products
-         SET name = ?,
-             category = ?,
-             price = ?,
-             quantity = ?
-         WHERE id = ?`,
-        [name, category, price, quantity, id]
-      );
-
-      if (result.affectedRows === 0) {
-
-        const [existing] = await db.execute(
-          "SELECT id FROM products WHERE id = ?",
-          [id]
-        );
-
-        if (existing.length === 0) {
-          return send(res, 404, {
-            message: "Product not found"
-          });
-        }
-      }
-
-      const updatedProduct = {
-        id,
-        name,
-        category,
-        price,
-        quantity
-      };
-
-      return send(res, 200, updatedProduct);
-
-    } catch (error) {
-
-      console.error(error.message);
-
-      return send(res, 500, {
-        message: "Unable to update product"
-      });
-    }
-  }
-
-  // DELETE: Delete product
-  if (
-    productRoute &&
-    req.method === "DELETE"
-  ) {
-    try {
-
-      const id = Number(productRoute[1]);
+      const id = Number(req.params.id);
 
       const [result] = await db.execute(
         "DELETE FROM products WHERE id = ?",
@@ -310,12 +290,13 @@ const server = http.createServer(async (req, res) => {
       );
 
       if (result.affectedRows === 0) {
-        return send(res, 404, {
+
+        return res.status(404).json({
           message: "Product not found"
         });
       }
 
-      return send(res, 200, {
+      res.json({
         message: "Product deleted successfully"
       });
 
@@ -323,53 +304,39 @@ const server = http.createServer(async (req, res) => {
 
       console.error(error.message);
 
-      return send(res, 500, {
+      res.status(500).json({
         message: "Unable to delete product"
       });
     }
   }
+);
 
-  // Unknown API routes
-  if (pathname.startsWith("/api/")) {
-    return send(res, 404, {
-      message: "API route not found"
-    });
-  }
+// Handle unknown API routes
+app.use("/api", (req, res) => {
 
-  // Serve frontend files
-  const requested = pathname === "/"
-    ? "index.html"
-    : pathname.slice(1);
-
-  const filePath = path.resolve(PUBLIC, requested);
-
-  // Prevent access outside public folder
-  if (!filePath.startsWith(PUBLIC + path.sep)) {
-    res.writeHead(403);
-    return res.end("Forbidden");
-  }
-
-  const types = {
-    ".html": "text/html",
-    ".css": "text/css",
-    ".js": "text/javascript"
-  };
-
-  fs.readFile(filePath, (err, content) => {
-
-    if (err) {
-      res.writeHead(404);
-      return res.end("File not found");
-    }
-
-    res.writeHead(200, {
-      "Content-Type":
-        types[path.extname(filePath)] ||
-        "application/octet-stream"
-    });
-
-    res.end(content);
+  res.status(404).json({
+    message: "API route not found"
   });
+
+});
+
+// Error-handling middleware
+app.use((err, req, res, next) => {
+
+  if (err.type === "entity.parse.failed") {
+
+    return res.status(400).json({
+      message: "Invalid JSON"
+    });
+
+  }
+
+  console.error(err.message);
+
+  res.status(err.status || 500).json({
+    message: "Request could not be processed"
+  });
+
 });
 
 // Verify database and start server
@@ -381,10 +348,15 @@ async function startServer() {
 
     console.log("MySQL connected successfully!");
 
-    server.listen(PORT, "127.0.0.1", () => {
+    // Verify MySQL session store
+    await sessionStore.onReady();
+
+    console.log("MySQL session store ready!");
+
+    app.listen(PORT, "127.0.0.1", () => {
 
       console.log(
-        `Server running at http://localhost:${PORT}`
+        `Express server running at http://localhost:${PORT}`
       );
 
     });
@@ -392,11 +364,12 @@ async function startServer() {
   } catch (error) {
 
     console.error(
-      "Database connection failed:",
+      "Server startup failed:",
       error.message
     );
 
     process.exit(1);
+
   }
 }
 
