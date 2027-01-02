@@ -1,0 +1,4 @@
+// Code 39: narrow/wide bars and spaces, with start/stop symbols.
+const chars='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%*';
+const codes=[0x034,0x121,0x061,0x160,0x031,0x130,0x070,0x025,0x124,0x064,0x109,0x049,0x148,0x019,0x118,0x058,0x00d,0x10c,0x04c,0x01c,0x103,0x043,0x142,0x013,0x112,0x052,0x007,0x106,0x046,0x016,0x181,0x0c1,0x1c0,0x091,0x190,0x0d0,0x085,0x184,0x0c4,0x0a8,0x0a2,0x08a,0x02a,0x094];
+export default function Barcode({sku}){if(!sku||!/^[A-Z0-9-]+$/.test(sku))return null;let x=10;const bars=[];for(const c of '*'+sku+'*'){const code=codes[chars.indexOf(c)];for(let i=0;i<9;i++){const w=code&(1<<(8-i))?3:1;if(i%2===0)bars.push(<rect key={x} x={x} y="2" width={w} height="38" fill="black"/>);x+=w;}x++;}return <svg role="img" aria-label={'Barcode '+sku} viewBox={`0 0 ${x+10} 54`} style={{width:'180px',maxWidth:'100%',background:'white'}}>{bars}<text x={(x+10)/2} y="51" fontSize="9" textAnchor="middle" fill="black">{sku}</text></svg>}

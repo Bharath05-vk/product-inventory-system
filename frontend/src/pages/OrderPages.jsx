@@ -1,9 +1,23 @@
 import { useEffect, useRef, useState } from "react";
 import { Plus, Trash2, Download, Eye, Package, RefreshCw } from "lucide-react";
+import { Link } from "react-router-dom";
+import OrderReturnForm from "./OrderReturnForm.jsx";
 import { apiRequest, currency } from "../api.js";
 
 export function orderNumber(order) {
   return (order.order_type === "purchase" ? "PO-" : "SO-") + String(order.id).padStart(4, "0");
+}
+
+// Original amounts stay unchanged. These are the current balances after credits.
+export function orderAmounts(order) {
+  const round = n => Math.round(n * 100) / 100;
+  const credit = round(Number(order.returned_subtotal || 0) + Number(order.returned_tax || 0));
+  return { credit, total: round(Number(order.order_total) - credit),
+    paid: round(Number(order.paid_amount) - Number(order.refunded_amount || 0)),
+    tax: round(Number(order.tax_amount || 0) - Number(order.returned_tax || 0)) };
+}
+export function statusLabel(status) {
+  return ({completed:"Completed",partially_returned:"Partly returned",returned:"Returned",cancelled:"Cancelled"})[status] || "Completed";
 }
 
 export function dateLabel(value) {
@@ -51,27 +65,30 @@ export function useRecords(endpoint) {
 
 function PaymentBadge({ order }) {
   const balance = Number(order.outstanding);
-  return <span className={"status-badge " + (balance === 0 ? "status-in" : Number(order.paid_amount) > 0 ? "status-low" : "status-out")}>
-    <span/>{balance === 0 ? "Paid" : Number(order.paid_amount) > 0 ? "Part paid" : "Unpaid"}
+  const paid = orderAmounts(order).paid;
+  if (["cancelled","returned"].includes(order.order_status)) return <span className="status-badge status-low">{statusLabel(order.order_status)}</span>;
+  return <span className={"status-badge " + (balance === 0 ? "status-in" : paid > 0 ? "status-low" : "status-out")}>
+    <span/>{balance === 0 ? "Paid" : paid > 0 ? "Part paid" : "Unpaid"}
   </span>;
 }
 
 export function OrderTable({ records, loading, error, onView }) {
   return <div className="table-scroll">
     <table className="order-table">
-      <thead><tr><th>Order</th><th>Date</th><th>Supplier / Customer</th><th>Tax</th><th>Total</th><th>Paid</th><th>Outstanding</th><th>Payment</th><th>Actions</th></tr></thead>
+      <thead><tr><th>Order</th><th>Date</th><th>Supplier / Customer</th><th>Status</th><th>Net tax</th><th>Net total</th><th>Net paid</th><th>Outstanding</th><th>Payment</th><th>Actions</th></tr></thead>
       <tbody>{!loading && !error && records.map(order => <tr key={order.id}>
         <td><strong>{orderNumber(order)}</strong></td><td>{dateLabel(order.created_at)}</td>
-        <td className="wrap-cell">{order.party_name}</td><td>{currency(order.tax_amount || 0)}</td><td>{currency(order.order_total)}</td><td>{currency(order.paid_amount)}</td><td>{currency(order.outstanding)}</td>
+        <td className="wrap-cell">{order.party_name}</td><td>{statusLabel(order.order_status)}</td><td>{currency(orderAmounts(order).tax)}</td><td>{currency(orderAmounts(order).total)}</td><td>{currency(orderAmounts(order).paid)}</td><td>{currency(order.outstanding)}</td>
         <td><PaymentBadge order={order}/></td><td><button className="icon-button" aria-label={"View " + orderNumber(order)} title="Order details" onClick={() => onView(order.id)}><Eye size={18}/></button></td>
       </tr>)}
-      {(loading || error || !records.length) && <tr><td colSpan="9"><div className="empty-state"><Package size={30}/><strong>{loading ? "Loading orders…" : error ? "Orders unavailable" : "No matching orders"}</strong></div></td></tr>}</tbody>
+      {(loading || error || !records.length) && <tr><td colSpan="10"><div className="empty-state"><Package size={30}/><strong>{loading ? "Loading orders…" : error ? "Orders unavailable" : "No matching orders"}</strong></div></td></tr>}</tbody>
     </table>
   </div>;
 }
 
 export function OrderDetail({ id, isAdmin, onClose, onChanged }) {
   const [record, setRecord] = useState(null);
+  const [reversing,setReversing] = useState(false);
   const [error, setError] = useState("");
   const [amount, setAmount] = useState("");
   const [busy, setBusy] = useState(false);
@@ -82,7 +99,7 @@ export function OrderDetail({ id, isAdmin, onClose, onChanged }) {
     catch (err) { setError(err.message); }
     finally { setLoading(false); }
   }
-  useEffect(() => { load(); }, [id]);
+  useEffect(() => { setReversing(false); load(); }, [id]);
   async function pay(event) {
     event.preventDefault(); setBusy(true); setError("");
     try {
@@ -95,17 +112,22 @@ export function OrderDetail({ id, isAdmin, onClose, onChanged }) {
     <div className="panel-heading"><div><h2>{record ? "Order " + orderNumber(record) : "Order details"}</h2><p>{record ? record.party_name + " · " + dateLabel(record.created_at) : ""}</p></div><button className="button button-outline" onClick={onClose}>Close details</button></div>
     {error && <div className="module-message module-error" role="alert">{error}</div>}
     {loading ? <div className="route-empty">Loading detail…</div> : record && <>
-      <div className="order-summary"><span>Recorded by <strong>{record.created_by}</strong></span><span>Total <strong>{currency(record.order_total)}</strong></span><span>Paid <strong>{currency(record.paid_amount)}</strong></span><span>Outstanding <strong>{currency(record.outstanding)}</strong></span></div>
+      <div className="order-summary"><span>Order status <strong>{statusLabel(record.order_status)}</strong></span><span>Net total <strong>{currency(orderAmounts(record).total)}</strong></span><span>Net paid <strong>{currency(orderAmounts(record).paid)}</strong></span><span>Outstanding <strong>{currency(record.outstanding)}</strong></span></div>
+      <div className="order-tax-summary"><span>Original total: <strong>{currency(record.order_total)}</strong></span><span>Credit: <strong>{currency(orderAmounts(record).credit)}</strong></span><span>Refund settled: <strong>{currency(record.refunded_amount||0)}</strong></span></div>
       <div className="order-tax-summary"><span>Subtotal: <strong>{currency(record.subtotal ?? record.order_total)}</strong></span><span>{record.tax_name || "No tax"} ({Number(record.tax_rate || 0).toFixed(2)}%): <strong>{currency(record.tax_amount || 0)}</strong></span></div>
-      <div className="table-scroll"><table className="detail-table"><thead><tr><th>Product</th><th>Category</th><th>Quantity</th><th>Unit price</th><th>Line total</th></tr></thead><tbody>{record.items.map(item => <tr key={item.id}><td>{item.product_name}</td><td>{item.category}</td><td>{item.quantity}</td><td>{currency(item.unit_price)}</td><td>{currency(item.line_total)}</td></tr>)}</tbody></table></div>
-      <button className="button button-outline detail-export" onClick={()=>downloadTable(orderNumber(record)+"-items.csv",["Order","Product","Category","Quantity","Unit price","Line total"],record.items.map(i=>[orderNumber(record),i.product_name,i.category,i.quantity,Number(i.unit_price),Number(i.line_total)]))}><Download size={16}/> Export order items</button>
+      <div className="table-scroll"><table className="detail-table"><thead><tr><th>Product</th><th>Category</th><th>Quantity</th><th>Returned</th><th>Unit price</th><th>Line total</th></tr></thead><tbody>{record.items.map(item => <tr key={item.id}><td>{item.product_name}</td><td>{item.category}</td><td>{item.quantity}</td><td>{item.returned_quantity||0}</td><td>{currency(item.unit_price)}</td><td>{currency(item.line_total)}</td></tr>)}</tbody></table></div>
+      <div className="stage-actions"><Link className="button button-primary detail-export" to={"/invoice/"+record.id}>{record.order_type==="sale"?"View invoice":"View purchase receipt"}</Link><button className="button button-outline detail-export" onClick={()=>downloadTable(orderNumber(record)+"-items.csv",["Order","Product","Category","Quantity","Unit price","Line total"],record.items.map(i=>[orderNumber(record),i.product_name,i.category,i.quantity,Number(i.unit_price),Number(i.line_total)]))}><Download size={16}/> Export order items</button></div>
       <h3 className="module-subheading">Payment history</h3>
       {record.payments.length === 0 ? <p className="muted-copy">No payments recorded.</p> :
         <div className="table-scroll"><table className="detail-table"><thead><tr><th>Date</th><th>Amount</th><th>Recorded by</th></tr></thead><tbody>{record.payments.map(p => <tr key={p.id}><td>{dateLabel(p.created_at)}</td><td>{currency(p.amount)}</td><td>{p.recorded_by}</td></tr>)}</tbody></table></div>}
-      {isAdmin && Number(record.outstanding) > 0 && <form onSubmit={pay} className="module-inline-form">
+      {isAdmin && !reversing && Number(record.outstanding) > 0 && <form onSubmit={pay} className="module-inline-form">
         <div className="field"><label htmlFor="payment-amount">Additional payment (₹)</label><input id="payment-amount" type="number" min="0.01" max={Number(record.outstanding)} step="0.01" value={amount} onChange={e=>setAmount(e.target.value)} required/></div>
         <button className="button button-primary" disabled={busy}>Record payment</button>
       </form>}
+      <h3 className="module-subheading">Returns and cancellations</h3>
+      {!record.returns?.length ? <p className="muted-copy">No reversals recorded.</p> : <div className="table-scroll"><table className="detail-table"><thead><tr><th>Date</th><th>Action / items</th><th>Reason</th><th>Credit</th><th>Refund</th><th>User</th></tr></thead><tbody>{record.returns.map(r=><tr key={r.id}><td>{dateLabel(r.created_at)}</td><td>{r.action_type}<small className="return-items">{r.items?.map(i=>i.product_name+" × "+i.quantity).join(", ")}</small></td><td className="wrap-cell">{r.reason}</td><td>{currency(Number(r.subtotal)+Number(r.tax_amount))}</td><td>{currency(r.refund_amount)}</td><td>{r.recorded_by}</td></tr>)}</tbody></table></div>}
+      {isAdmin && !["returned","cancelled"].includes(record.order_status) && !reversing && <button className="button button-outline detail-export" onClick={()=>setReversing(true)} disabled={busy}>Return / cancel order</button>}
+      {reversing && <OrderReturnForm order={record} onClose={()=>setReversing(false)} onSaved={async()=>{setReversing(false);await load();await onChanged?.();window.dispatchEvent(new Event("inventory-changed"));}}/>}
     </>}
   </section>;
 }
@@ -160,7 +182,7 @@ export default function OrdersPage({ type, products, inventoryReady, role, onInv
   return <>
     <header className="workspace-header"><div><h1>{purchase ? "Purchase orders" : "Sales orders"}</h1><p>{purchase ? "Record received goods and increase available stock." : "Record completed sales and reduce available stock."}</p></div></header>
     <section className="panel route-panel order-form">
-      <div className="panel-heading"><div><h2>{purchase ? "Record purchase" : "Record sale"}</h2><p>Records are saved immediately and cannot be edited or deleted later.</p></div></div>
+      <div className="panel-heading"><div><h2>{purchase ? "Record purchase" : "Record sale"}</h2><p>Orders are immutable; administrators can record returns or cancellations in order details.</p></div></div>
       {formError && <div className="module-message module-error" role="alert">{formError}</div>}
       {!inventoryReady && <div className="module-message module-error">Inventory is loading or unavailable. Return to Stock items to retry.</div>}
       {inventoryReady && products.length === 0 && <div className="module-message">Add at least one product in Stock items before creating an order.</div>}
@@ -175,7 +197,7 @@ export default function OrdersPage({ type, products, inventoryReady, role, onInv
           {lines.map((line, i) => {
             const selected = products.find(p => String(p.id) === line.productId);
             return <div className="order-line" key={i}>
-              <div className="field"><label htmlFor={"order-product-" + i}>Product {i + 1}</label><select id={"order-product-" + i} value={line.productId} onChange={e=>updateLine(i,"productId",e.target.value)} required disabled={busy}>
+              <div className="field"><input aria-label="Scan SKU" placeholder="Scan or type SKU, then Enter" onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();const p=products.find(p=>p.sku===e.currentTarget.value.trim().toUpperCase());if(p){updateLine(i,"productId",String(p.id));e.currentTarget.value="";}}}}/><label htmlFor={"order-product-" + i}>Product {i + 1}</label><select id={"order-product-" + i} value={line.productId} onChange={e=>updateLine(i,"productId",e.target.value)} required disabled={busy}>
                 <option value="">Select a product</option>{products.map(p => <option key={p.id} value={p.id} disabled={lines.some((other,j)=>j!==i && other.productId===String(p.id))}>{p.name} · {p.quantity} available</option>)}
               </select></div>
               <div className="field"><label htmlFor={"order-qty-" + i}>Quantity</label><input id={"order-qty-" + i} type="number" min="1" max={purchase ? 2147483647 : selected?.quantity ?? 2147483647} step="1" required value={line.quantity} onChange={e=>updateLine(i,"quantity",e.target.value)} disabled={busy}/></div>

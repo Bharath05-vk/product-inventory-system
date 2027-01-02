@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from "react-router-dom";
-import { AlertTriangle, Check, CircleAlert, X } from "lucide-react";
+import { BrowserRouter, Routes, Route, Navigate, Link, useLocation, useNavigate } from "react-router-dom";
+import { AlertTriangle, Check, CircleAlert, X, Bell } from "lucide-react";
 import Sidebar from "./Sidebar.jsx";
 import Overview from "../pages/Overview.jsx";
 import Products from "../pages/Products.jsx";
@@ -12,11 +12,17 @@ import UsersPage from "../pages/UsersPage.jsx";
 import Profile from "../pages/Profile.jsx";
 import MastersPage from "../pages/MastersPage.jsx";
 import ImportProducts from "../pages/ImportProducts.jsx";
+import InvoicePage from "../pages/InvoicePage.jsx";
+import SettingsPage from "../pages/SettingsPage.jsx";
+import NotificationsPage from "../pages/NotificationsPage.jsx";
+import AuditPage from "../pages/AuditPage.jsx";
+import ReturnsReport from "../pages/ReturnsReport.jsx";
 import { apiRequest, LOW_STOCK_LIMIT, emptyProduct, exportCSV, normalizeProduct } from "../api.js";
 import "../navigation.css";
 import "../categories.css";
 import "../modules.css";
 import "../masters.css";
+import "../stage13.css";
 
 // Keep existing App.jsx login and logout logic unchanged.
 export default function Dashboard(props) {
@@ -28,6 +34,31 @@ function InventoryLayout({ user, role, onLogout }) {
   const { pathname } = useLocation();
   const isAdmin = role === "admin";
   const [products, setProducts] = useState([]);
+  const [settings,setSettings] = useState(null);
+  const [settingsError,setSettingsError] = useState("");
+  const [alerts,setAlerts] = useState(null);
+  const [alertsError,setAlertsError] = useState("");
+  const alertRequest = useRef(0);
+  const lowStockLimit = Number(settings?.low_stock_limit ?? LOW_STOCK_LIMIT);
+  async function reloadAlerts() {
+    const id=++alertRequest.current;
+    try { const result=await apiRequest("/api/notifications"); if(id===alertRequest.current){setAlerts(result);setAlertsError("");} }
+    catch(err){if(id===alertRequest.current)setAlertsError(err.message);}
+  }
+  async function reloadSettings() {
+    try { setSettings(await apiRequest("/api/settings")); setSettingsError(""); }
+    catch(err){setSettingsError(err.message);}
+  }
+  useEffect(()=>{
+    reloadSettings();
+    const refresh = () => reloadAlerts();
+    const inventory = () => refreshInventory();
+    window.addEventListener("stockflow-change",refresh);
+    window.addEventListener("inventory-changed",inventory);
+    const timer=setInterval(refresh,30000);
+    return ()=>{clearInterval(timer);window.removeEventListener("stockflow-change",refresh);window.removeEventListener("inventory-changed",inventory);};
+  },[]);
+  useEffect(()=>{reloadAlerts();},[pathname]);
   // Category names now come from MySQL, never the old hardcoded list.
   const [categoryRecords, setCategoryRecords] = useState([]);
   const [categoriesLoading, setCategoriesLoading] = useState(true);
@@ -153,7 +184,7 @@ function InventoryLayout({ user, role, onLogout }) {
     setEditingId(product.id);
     setEditingQuantity(product.quantity);
     setDraft({
-      name: product.name, category: product.category,
+      sku: product.sku || "", name: product.name, category: product.category,
       price: String(product.price), quantity: String(product.quantity)
     });
     navigate("/products");
@@ -163,6 +194,7 @@ function InventoryLayout({ user, role, onLogout }) {
   async function saveProduct(event) {
     event.preventDefault();
     const product = {
+      sku: draft.sku.trim().toUpperCase(),
       name: draft.name.trim(),
       category: draft.category,
       price: Number(draft.price),
@@ -238,9 +270,9 @@ function InventoryLayout({ user, role, onLogout }) {
 
   const keyword = search.trim().toLowerCase();
   const filtered = products.filter(p =>
-    (p.name.toLowerCase().includes(keyword) || p.category.toLowerCase().includes(keyword)) &&
+    ((p.sku || "").toLowerCase().includes(keyword) || p.name.toLowerCase().includes(keyword) || p.category.toLowerCase().includes(keyword)) &&
     (category === '' || category === p.category) &&
-    (!lowOnly || p.quantity <= LOW_STOCK_LIMIT)
+    (!lowOnly || p.quantity <= lowStockLimit)
   );
 
   filtered.sort((a, b) => {
@@ -254,7 +286,7 @@ function InventoryLayout({ user, role, onLogout }) {
 
   // Reuse the same table and product API state on different pages.
   const tableProps = {
-    products: filtered, total: products.length,
+    products: filtered, total: products.length, lowStockLimit,
     search, setSearch, category, setCategory, categories,
     sort, setSort, lowOnly,
     setLowOnly: value => navigate(value ? "/reports/low-stock" : "/products"),
@@ -264,12 +296,14 @@ function InventoryLayout({ user, role, onLogout }) {
     onAdjustStock: adjustStock,
     onExport: () => downloadReport(lowOnly ? filtered : products)
   };
-  const reportProps = { products, ready, loading, loadError, onRetry: loadProducts };
+  const reportProps = { products, ready, loading, loadError, lowStockLimit, onRetry: loadProducts };
 
   return (
     <div className="app-layout phase-layout">
       <Sidebar user={user} role={role} onLogout={onLogout} />
       <main className="workspace phase-workspace">
+        <div className="workspace-alerts"><Link to="/notifications" className="button button-outline notification-bell" aria-label={"Notifications, "+(alerts?.unread??0)+" unread"}><Bell size={19}/><span>Notifications</span>{!!alerts?.unread&&<strong>{alerts.unread}</strong>}</Link></div>
+        {settingsError&&<div className="route-error" role="alert">Settings unavailable; using default threshold. <button className="button button-outline" onClick={reloadSettings}>Retry</button></div>}
         <Routes>
           <Route path="/" element={<Navigate to="/dashboard" replace />} />
           <Route path="/dashboard" element={<Overview {...reportProps} />} />
@@ -289,6 +323,11 @@ function InventoryLayout({ user, role, onLogout }) {
           ))}
           <Route path="/users" element={isAdmin ? <UsersPage notify={notify}/> : <Navigate to="/dashboard" replace/>} />
           <Route path="/profile" element={<Profile user={user} role={role} />} />
+          <Route path="/invoice/:id" element={<InvoicePage key={pathname}/>} />
+          <Route path="/reports/returns" element={<ReturnsReport/>} />
+          <Route path="/notifications" element={<NotificationsPage data={alerts} error={alertsError} reload={reloadAlerts}/>} />
+          <Route path="/settings" element={isAdmin ? <SettingsPage settings={settings} onSaved={value=>{setSettings(value);reloadAlerts();}} notify={notify}/> : <Navigate to="/dashboard" replace/>} />
+          <Route path="/audit" element={isAdmin ? <AuditPage/> : <Navigate to="/dashboard" replace/>} />
           <Route path="/masters/customers" element={<MastersPage key="customer" type="customer" role={role} notify={notify}/>} />
           <Route path="/masters/suppliers" element={<MastersPage key="supplier" type="supplier" role={role} notify={notify}/>} />
           <Route path="/masters/taxes" element={<MastersPage key="tax" type="tax" role={role} notify={notify}/>} />

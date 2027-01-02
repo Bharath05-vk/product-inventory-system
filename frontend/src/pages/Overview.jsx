@@ -1,3 +1,4 @@
+import Analytics from "./Analytics.jsx";
 import { Box, Package, AlertTriangle, Wallet, ChevronRight, Plus, ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import { currency, number, LOW_STOCK_LIMIT, stockStatus } from "../api.js";
@@ -13,10 +14,10 @@ function StatCard({ label, value, detail, icon: Icon, tone }) {
   );
 }
 
-export function StockHealth({ products, ready }) {
+export function StockHealth({ products, ready, lowStockLimit = LOW_STOCK_LIMIT }) {
   const parts = [
-    { label: "In stock", value: products.filter(p => p.quantity > LOW_STOCK_LIMIT).length, color: "good" },
-    { label: "Low stock", value: products.filter(p => p.quantity > 0 && p.quantity <= LOW_STOCK_LIMIT).length, color: "warning" },
+    { label: "In stock", value: products.filter(p => p.quantity > lowStockLimit).length, color: "good" },
+    { label: "Low stock", value: products.filter(p => p.quantity > 0 && p.quantity <= lowStockLimit).length, color: "warning" },
     { label: "Out of stock", value: products.filter(p => p.quantity === 0).length, color: "danger" }
   ];
   return (
@@ -29,15 +30,15 @@ export function StockHealth({ products, ready }) {
       <div className="health-legend">
         {parts.map(part => <div key={part.label}><span className={"legend-dot " + part.color} /><span>{part.label}</span><strong>{ready ? part.value : "—"}</strong></div>)}
       </div>
-      <p className="stock-footnote">Low stock: 1–{LOW_STOCK_LIMIT} units. Out of stock: 0 units.</p>
+      <p className="stock-footnote">Low stock: 1–{lowStockLimit} units. Out of stock: 0 units.</p>
     </section>
   );
 }
 
-export default function Overview({ products, ready, loading, loadError, onRetry }) {
+export default function Overview({ products, ready, loading, loadError, onRetry, lowStockLimit = LOW_STOCK_LIMIT }) {
   const stock = products.reduce((sum, p) => sum + p.quantity, 0);
   const value = products.reduce((sum, p) => sum + p.price * p.quantity, 0);
-  const low = products.filter(p => p.quantity <= LOW_STOCK_LIMIT);
+  const low = products.filter(p => p.quantity <= lowStockLimit);
   const recent = [...products].sort((a, b) => b.id - a.id).slice(0, 6);
 
   return (
@@ -50,9 +51,10 @@ export default function Overview({ products, ready, loading, loadError, onRetry 
       <section className="stats-grid">
         <StatCard label="Total products" value={ready ? number(products.length) : "—"} detail="Product records" icon={Box} tone="blue" />
         <StatCard label="Total stock" value={ready ? number(stock) : "—"} detail="Available units" icon={Package} tone="violet" />
-        <Link className="stat-route-link" to="/reports/low-stock"><StatCard label="Needs restock" value={ready ? number(low.length) : "—"} detail={LOW_STOCK_LIMIT + " units or fewer"} icon={AlertTriangle} tone="amber" /></Link>
+        <Link className="stat-route-link" to="/reports/low-stock"><StatCard label="Needs restock" value={ready ? number(low.length) : "—"} detail={lowStockLimit + " units or fewer"} icon={AlertTriangle} tone="amber" /></Link>
         <StatCard label="Inventory value" value={ready ? currency(value) : "—"} detail="Unit price × quantity" icon={Wallet} tone="teal" />
       </section>
+      <Analytics/>
       <div className="workspace-grid overview-panels">
         <section className="panel route-panel">
           <div className="panel-heading"><div><h2>Recently added products</h2><p>Latest records by product ID</p></div></div>
@@ -60,11 +62,11 @@ export default function Overview({ products, ready, loading, loadError, onRetry 
             <div className="recent-list">{recent.map(p => <div className="recent-row" key={p.id}>
               <span className="product-initial">{p.name.charAt(0).toUpperCase()}</span>
               <div className="recent-name"><strong>{p.name}</strong><small>{p.category}</small></div>
-              <span className={"status-badge status-" + stockStatus(p.quantity).type}><span />{p.quantity} units</span>
+              <span className={"status-badge status-" + stockStatus(p.quantity, lowStockLimit).type}><span />{p.quantity} units</span>
             </div>)}</div>}
           <Link to="/products" className="route-link">View stock items <ArrowRight size={15}/></Link>
         </section>
-        <StockHealth products={products} ready={ready} />
+        <StockHealth products={products} ready={ready} lowStockLimit={lowStockLimit} />
       </div>
       <section className="panel route-panel">
         <div className="panel-heading"><div><h2>Inventory reports</h2><p>Current records and restock needs</p></div></div>

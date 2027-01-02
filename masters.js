@@ -65,7 +65,7 @@ router.get("/partners/:id/orders", safe(async (req, res) => {
   const [found] = await db.execute("SELECT id FROM business_partners WHERE id = ?", [partnerId]);
   if (!found.length) throw problem(404, "Partner not found");
   const [rows] = await db.execute(
-    "SELECT *, order_total - paid_amount AS outstanding FROM inventory_orders WHERE partner_id = ? ORDER BY id DESC", [partnerId]
+    "SELECT *, order_total - returned_subtotal - returned_tax - paid_amount + refunded_amount AS outstanding FROM inventory_orders WHERE partner_id = ? ORDER BY id DESC", [partnerId]
   );
   res.json(rows);
 }));

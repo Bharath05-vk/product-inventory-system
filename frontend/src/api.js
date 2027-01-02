@@ -63,6 +63,7 @@ export async function apiRequest(
 
   }
 
+  if (method !== "GET") window.dispatchEvent(new Event("stockflow-change"));
   return result;
 
 }
@@ -92,6 +93,7 @@ export const LOW_STOCK_LIMIT = 5;
 // Empty product form
 export const emptyProduct = {
 
+  sku: "",
   name: "",
 
   category: "",
@@ -145,7 +147,7 @@ export function normalizeProduct(product) {
 }
 
 // Determine stock status
-export function stockStatus(quantity) {
+export function stockStatus(quantity, threshold = LOW_STOCK_LIMIT) {
 
   if (quantity === 0) {
 
@@ -159,7 +161,7 @@ export function stockStatus(quantity) {
 
   }
 
-  if (quantity <= LOW_STOCK_LIMIT) {
+  if (quantity <= threshold) {
 
     return {
 

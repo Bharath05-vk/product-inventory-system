@@ -1,0 +1,8 @@
+# Stage 2 and email automation
+Back up the database and project, stop both servers, run stage2_email.sql once in Workbench on the existing Stage 1+3 database. Merge this ZIP into your existing project, preserving .env and .git. Existing dependencies suffice. Start `node --env-file=.env server.js` and `cd frontend; npm run dev` in separate terminals.
+
+Dashboard: choose 7/30/90 days. Net order totals are attributed to original order date, not cash flow or profit. Outstanding is all-time. SKU is optional and unique; edit existing products to assign one. Code 39 labels appear in stock list. Search SKU or scan into the order SKU field with a keyboard-wedge scanner (Enter). CSV import remains unchanged and does not import SKU.
+
+Admin Business Settings: enable email options (off initially), send test, refresh history after a minute. Email worker runs every minute while backend is running. Order/return emails are HTML, not PDF attachments. Manual invoice email is Admin-only. Reminders and stock alerts are limited to one per day per event key. Failed messages can be retried manually. SMTP acceptance is not guaranteed delivery. Pending jobs survive restarts; interrupted sending jobs require manual database review before retry to avoid duplicates. Order event enqueue occurs after commit and is best-effort; use manual send if enqueue fails. No daily summary or account-security email implemented. Never commit .env. Test with your own recipient addresses before enabling real customer messages.
+
+Verification: check existing CRUD, duplicate SKU rejection, barcode scanning, order totals after returns, staff denied email APIs, test mail, history and failed retry. Live MySQL and SMTP integration not tested in this environment.

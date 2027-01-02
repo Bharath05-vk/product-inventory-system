@@ -79,7 +79,7 @@ router.get("/orders", safe(async (req, res) => {
   const type = req.query.type;
   if (type && !["purchase", "sale"].includes(type)) throw problem(400, "Invalid order type");
   const [rows] = await db.execute(
-    `SELECT o.*, (o.order_total - o.paid_amount) AS outstanding,
+    `SELECT o.*, (o.order_total - o.returned_subtotal - o.returned_tax - o.paid_amount + o.refunded_amount) AS outstanding,
        (SELECT COUNT(*) FROM inventory_order_items i WHERE i.order_id = o.id) AS item_count
        FROM inventory_orders o
        ${type ? "WHERE o.order_type = ?" : ""}
@@ -90,11 +90,15 @@ router.get("/orders", safe(async (req, res) => {
 
 router.get("/orders/:id", safe(async (req, res) => {
   const id = idValue(req.params.id);
-  const [orders] = await db.execute("SELECT *, order_total - paid_amount AS outstanding FROM inventory_orders WHERE id = ?", [id]);
+  const [orders] = await db.execute("SELECT *, order_total - returned_subtotal - returned_tax - paid_amount + refunded_amount AS outstanding FROM inventory_orders WHERE id = ?", [id]);
   if (!orders.length) throw problem(404, "Order not found");
   const [items] = await db.execute("SELECT * FROM inventory_order_items WHERE order_id = ? ORDER BY id", [id]);
   const [payments] = await db.execute("SELECT * FROM inventory_payments WHERE order_id = ? ORDER BY id", [id]);
-  res.json({ ...orders[0], items, payments });
+  const [returns] = await db.execute("SELECT * FROM order_returns WHERE order_id = ? ORDER BY id", [id]);
+  const [returnItems] = await db.execute(
+    "SELECT ri.*, i.product_name FROM order_return_items ri JOIN order_returns r ON r.id = ri.return_id JOIN inventory_order_items i ON i.id = ri.order_item_id WHERE r.order_id = ? ORDER BY ri.id", [id]);
+  const [partners] = await db.execute("SELECT phone, email, address FROM business_partners WHERE id = ?", [orders[0].partner_id]);
+  res.json({ ...orders[0], items, payments, returns: returns.map(r => ({ ...r, items: returnItems.filter(i => i.return_id === r.id) })), contact: partners[0] || {} });
 }));
 
 router.post("/orders", safe(async (req, res) => {
@@ -171,6 +175,7 @@ router.post("/orders", safe(async (req, res) => {
     return orderId;
   });
 
+  require("./email-automation").afterOrder(id);
   res.status(201).json({ id, message: type === "purchase" ? "Purchase received and stock increased" : "Sale recorded and stock reduced" });
 }));
 
@@ -181,11 +186,13 @@ router.post("/orders/:id/payments", safe(async (req, res) => {
   const amount = cents(req.body?.amount);
   if (!amount) throw problem(400, "Payment must be greater than zero");
   await transaction(async conn => {
-    const [rows] = await conn.execute("SELECT order_total, paid_amount FROM inventory_orders WHERE id = ? FOR UPDATE", [id]);
+    const [rows] = await conn.execute("SELECT order_total, paid_amount, returned_subtotal, returned_tax, refunded_amount, order_status FROM inventory_orders WHERE id = ? FOR UPDATE", [id]);
     if (!rows.length) throw problem(404, "Order not found");
-    const total = cents(rows[0].order_total);
+    if (["cancelled", "returned"].includes(rows[0].order_status)) throw problem(409, "This order is closed");
+    const total = cents(rows[0].order_total) - cents(rows[0].returned_subtotal) - cents(rows[0].returned_tax);
     const paid = cents(rows[0].paid_amount);
-    if (amount > total - paid) throw problem(400, "Payment exceeds the outstanding balance");
+    const netPaid = paid - cents(rows[0].refunded_amount);
+    if (amount > total - netPaid) throw problem(400, "Payment exceeds the outstanding balance");
     await conn.execute("UPDATE inventory_orders SET paid_amount = ? WHERE id = ?", [money(paid + amount), id]);
     await conn.execute("INSERT INTO inventory_payments (order_id, amount, recorded_by) VALUES (?, ?, ?)", [id, money(amount), actor(req)]);
   });
@@ -197,4 +204,4 @@ router.get("/movements", safe(async (req, res) => {
   res.json(rows);
 }));
 
-module.exports = { router, transaction, movement, problem };
+module.exports = { router, transaction, movement, problem, safe, idValue, cents, money, actor };

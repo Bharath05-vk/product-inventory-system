@@ -1,10 +1,11 @@
+import Barcode from "./Barcode.jsx";
 import { ArrowDownUp, Download, PackageSearch, Pencil, Plus, Minus, Search, Trash2, X, RefreshCw } from 'lucide-react';
 import { currency, stockStatus } from '../api.js';
 
 export default function ProductTable({
   products, total, search, setSearch, category, setCategory, categories,
   sort, setSort, lowOnly, setLowOnly, busy, loading, loadError,
-  onRetry, onEdit, onDelete, onAdjustStock, onExport
+  onRetry, onEdit, onDelete, onAdjustStock, onExport, lowStockLimit
 }) {
   function clearFilters() {
     setSearch('');
@@ -45,11 +46,11 @@ export default function ProductTable({
           <thead><tr><th>ID</th><th>Product</th><th>Category</th><th>Price</th><th>Quantity</th><th>Status</th><th className="actions-heading">Actions</th></tr></thead>
           <tbody>
             {!loading && !loadError && products.map(p => {
-              const status = stockStatus(p.quantity);
+              const status = stockStatus(p.quantity, lowStockLimit);
               return (
                 <tr key={p.id}>
                   <td className="product-id">#{p.id}</td>
-                  <td><div className="product-name"><span className="product-initial">{p.name.charAt(0).toUpperCase()}</span><strong>{p.name}</strong></div></td>
+                  <td><div className="product-name"><span className="product-initial">{p.name.charAt(0).toUpperCase()}</span><strong>{p.name}</strong></div><Barcode sku={p.sku}/></td>
                   <td><span className="category-label">{p.category}</span></td>
                   <td className="price-cell">{currency(p.price)}</td>
                   <td>

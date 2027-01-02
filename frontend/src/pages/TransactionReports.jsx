@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Download, RefreshCw } from "lucide-react";
 import { currency, number } from "../api.js";
-import { useRecords, OrderTable, OrderDetail, orderNumber, dateLabel, localDate, downloadTable } from "./OrderPages.jsx";
+import { useRecords, OrderTable, OrderDetail, orderNumber, dateLabel, localDate, downloadTable, orderAmounts, statusLabel } from "./OrderPages.jsx";
 
 const names = {
   activity: "Daily activity report", sales: "Sales report", purchases: "Purchase report",
@@ -25,20 +25,20 @@ export default function TransactionReports({ mode, role }) {
     const text = activity ? r.product_name + " " + r.movement_type + " " + r.created_by : orderNumber(r) + " " + r.party_name;
     return (!from || day>=from) && (!to || day<=to) && (!outstanding || Number(r.outstanding)>0) && text.toLowerCase().includes(search.trim().toLowerCase());
   }) : [];
-  const total = filtered.reduce((sum,r)=>sum + Number(r.order_total || 0),0);
-  const taxes = filtered.reduce((sum,r)=>sum + Number(r.tax_amount || 0),0);
-  const paid = filtered.reduce((sum,r)=>sum + Number(r.paid_amount || 0),0);
+  const total = filtered.reduce((sum,r)=>sum + (activity ? 0 : orderAmounts(r).total),0);
+  const taxes = filtered.reduce((sum,r)=>sum + (activity ? 0 : orderAmounts(r).tax),0);
+  const paid = filtered.reduce((sum,r)=>sum + (activity ? 0 : orderAmounts(r).paid),0);
   const balance = filtered.reduce((sum,r)=>sum + Number(r.outstanding || 0),0);
   const ins=filtered.reduce((sum,r)=>sum+Math.max(0,Number(r.quantity_change || 0)),0);
   const outs=filtered.reduce((sum,r)=>sum+Math.max(0,-Number(r.quantity_change || 0)),0);
   function exportReport() {
     if (activity) downloadTable("stock-movements.csv",["Date","Product","Type","Change","Stock after","Order ID","User"],filtered.map(r=>[dateLabel(r.created_at),r.product_name,r.movement_type,Number(r.quantity_change),r.quantity_after,r.order_id,r.created_by]));
-    else downloadTable(mode+".csv",["Order","Date","Party","Subtotal","Tax name","Tax rate (%)","Tax amount","Total","Paid","Outstanding","User"],filtered.map(r=>[orderNumber(r),dateLabel(r.created_at),r.party_name,Number(r.subtotal ?? r.order_total),r.tax_name || "",Number(r.tax_rate || 0),Number(r.tax_amount || 0),Number(r.order_total),Number(r.paid_amount),Number(r.outstanding),r.created_by]));
+    else downloadTable(mode+".csv",["Order","Date","Party","Status","Original subtotal","Tax name","Tax rate (%)","Original tax","Original total","Credit","Refund","Net tax","Net total","Net paid","Outstanding","User"],filtered.map(r=>[orderNumber(r),dateLabel(r.created_at),r.party_name,statusLabel(r.order_status),Number(r.subtotal ?? r.order_total),r.tax_name || "",Number(r.tax_rate || 0),Number(r.tax_amount || 0),Number(r.order_total),orderAmounts(r).credit,Number(r.refunded_amount||0),orderAmounts(r).tax,orderAmounts(r).total,orderAmounts(r).paid,Number(r.outstanding),r.created_by]));
   }
   return <>
-    <header className="workspace-header"><div><h1>{names[mode]}</h1><p>{activity ? "Recorded stock changes from purchases, sales and manual adjustments." : outstanding ? "Current unpaid balances on matching orders. Dates refer to the original order date." : "Completed orders and their recorded amounts."}</p></div><button className="button button-primary" disabled={loading || !!error || !validRange} onClick={exportReport}><Download size={17}/> Export CSV</button></header>
+    <header className="workspace-header"><div><h1>{names[mode]}</h1><p>{activity ? "Recorded stock changes from purchases, sales and manual adjustments." : outstanding ? "Current unpaid balances on matching orders. Dates refer to the original order date." : "Current net order amounts after returns and cancellations. Dates refer to the original order date."}</p></div><button className="button button-primary" disabled={loading || !!error || !validRange} onClick={exportReport}><Download size={17}/> Export CSV</button></header>
     <div className="module-stats">
-      {(activity ? [["Stock movements",number(filtered.length)],["Units added",number(ins)],["Units removed",number(outs)]] : [["Orders",number(filtered.length)],["Order value",currency(total)],["Tax amount",currency(taxes)],["Paid",currency(paid)],["Outstanding",currency(balance)]]).map(([label,value])=><section className="panel module-stat" key={label}><span>{label}</span><strong>{loading||error?"—":value}</strong></section>)}
+      {(activity ? [["Stock movements",number(filtered.length)],["Units added",number(ins)],["Units removed",number(outs)]] : [["Orders",number(filtered.length)],["Net order value",currency(total)],["Net tax",currency(taxes)],["Net paid",currency(paid)],["Outstanding",currency(balance)]]).map(([label,value])=><section className="panel module-stat" key={label}><span>{label}</span><strong>{loading||error?"—":value}</strong></section>)}
     </div>
     {viewId!==null && !activity && <OrderDetail id={viewId} isAdmin={role==="admin"} onClose={()=>setViewId(null)} onChanged={reload}/>}
     <section className="panel table-panel">
@@ -56,6 +56,6 @@ export default function TransactionReports({ mode, role }) {
         {(loading||error||!filtered.length)&&<tr><td colSpan="7" className="route-empty">{loading?"Loading movements…":error?"Movements unavailable":"No movements for this period"}</td></tr>}
       </tbody></table></div> : <OrderTable records={filtered} loading={loading} error={error} onView={id=>{setViewId(id);window.scrollTo({top:0,behavior:"smooth"});}}/>}
     </section>
-    {activity && <p className="module-footnote">History starts when this update is installed. Earlier changes were not recorded.</p>}
+    {activity && <p className="module-footnote">Stock movement history includes opening stock, purchases, sales, adjustments and reversals recorded by StockFlow.</p>}
   </>;
 }

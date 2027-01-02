@@ -9,7 +9,12 @@ const orders = require("./orders");
 const users = require("./users");
 const masters = require("./masters");
 const productImport = require("./import-products");
+const returns = require("./returns");
+const settings = require("./settings");
+const notifications = require("./notifications");
+const audit = require("./audit");
 
+const email = require("./email-automation");
 const app = express();
 const PORT = 3000;
 
@@ -36,6 +41,7 @@ app.use(session({
   }
 }));
 
+app.use(audit.auditMiddleware);
 app.use(express.static(path.join(__dirname, "public")));
 
 // Check an existing session on /me before returning its role.
@@ -57,6 +63,17 @@ app.use("/api/users", auth.requireLogin, users.requireCurrentUser, users.require
 app.use("/api/partners", auth.requireLogin, users.requireCurrentUser);
 app.use("/api/taxes", auth.requireLogin, users.requireCurrentUser);
 app.use("/api/import", auth.requireLogin, users.requireCurrentUser, users.requireCurrentAdmin);
+for (const route of ["/api/returns", "/api/settings", "/api/profile", "/api/notifications", "/api/audit"]) {
+  app.use(route, auth.requireLogin, users.requireCurrentUser);
+}
+app.use("/api/analytics", auth.requireLogin, users.requireCurrentUser);
+app.use("/api/email", auth.requireLogin, users.requireCurrentUser, users.requireCurrentAdmin);
+app.use("/api", require("./analytics"));
+app.use("/api", email.router);
+app.use("/api", returns.router);
+app.use("/api", settings.router);
+app.use("/api", notifications.router);
+app.use("/api", audit.router);
 app.use("/api", masters.router);
 app.use("/api", productImport.router);
 app.use("/api", orders.router);
@@ -321,12 +338,14 @@ app.post("/api/products", async (req, res) => {
 
     const price = Number(Number(req.body.price).toFixed(2));
     const quantity = Number(req.body.quantity);
+    const sku = req.body.sku === undefined ? undefined : String(req.body.sku).trim().toUpperCase();
+    if (sku && !/^[A-Z0-9-]{1,40}$/.test(sku)) return res.status(400).json({message:"SKU must contain letters, digits or hyphens"});
 
     const result = await orders.transaction(async conn => {
       const [inserted] = await conn.execute(
-        `INSERT INTO products (name, category, price, quantity)
-         VALUES (?, ?, ?, ?)`,
-        [name, category, price, quantity]
+        `INSERT INTO products (name, category, price, quantity, sku)
+         VALUES (?, ?, ?, ?, ?)`,
+        [name, category, price, quantity, sku || null]
       );
       if (quantity > 0) await orders.movement(conn, {
         productId: inserted.insertId, productName: name, type: "opening",
@@ -340,9 +359,10 @@ app.post("/api/products", async (req, res) => {
       name,
       category,
       price,
-      quantity
+      quantity, sku: sku || null
     });
   } catch (error) {
+    if(error.code === "ER_DUP_ENTRY") return res.status(409).json({message:"SKU already exists"});
     // The category may have been deleted or renamed after the lookup.
     if (error.code === "ER_NO_REFERENCED_ROW_2") {
       return res.status(400).json({
@@ -380,6 +400,8 @@ app.put("/api/products/:id", async (req, res) => {
 
     const price = Number(Number(req.body.price).toFixed(2));
     const quantity = Number(req.body.quantity);
+    const sku = req.body.sku === undefined ? undefined : String(req.body.sku).trim().toUpperCase();
+    if (sku && !/^[A-Z0-9-]{1,40}$/.test(sku)) return res.status(400).json({message:"SKU must contain letters, digits or hyphens"});
 
     await orders.transaction(async conn => {
       const [rows] = await conn.execute(
@@ -393,8 +415,8 @@ app.put("/api/products/:id", async (req, res) => {
         throw orders.problem(409, "Stock changed. Refresh and edit the product again.");
       }
       await conn.execute(
-        "UPDATE products SET name = ?, category = ?, price = ?, quantity = ? WHERE id = ?",
-        [name, category, price, quantity, id]
+        "UPDATE products SET name = ?, category = ?, price = ?, quantity = ?, sku = IF(?, sku, ?) WHERE id = ?",
+        [name, category, price, quantity, sku === undefined, sku || null, id]
       );
       if (quantity !== previous) await orders.movement(conn, {
         productId: id, productName: name, type: "adjustment",
@@ -402,8 +424,9 @@ app.put("/api/products/:id", async (req, res) => {
       });
     });
 
-    res.json({ id, name, category, price, quantity });
+    res.json({ id, name, category, price, quantity, sku });
   } catch (error) {
+    if(error.code === "ER_DUP_ENTRY") return res.status(409).json({message:"SKU already exists"});
     if (error.status) return res.status(error.status).json({ message: error.message });
     if (error.code === "ER_NO_REFERENCED_ROW_2") {
       return res.status(400).json({
@@ -457,6 +480,9 @@ app.delete("/api/products/:id", users.requireCurrentAdmin, async (req, res) => {
       const [rows] = await conn.execute("SELECT name, quantity FROM products WHERE id = ? FOR UPDATE", [id]);
       if (!rows.length) throw orders.problem(404, "Product not found");
       const product = rows[0];
+      const [linked] = await conn.execute(
+        "SELECT id FROM inventory_order_items WHERE product_id = ? AND returned_quantity < quantity LIMIT 1", [id]);
+      if (linked.length) throw orders.problem(409, "Product has returnable order history and cannot be deleted");
       await orders.movement(conn, {
         productId: id, productName: product.name, type: "deletion",
         change: -Number(product.quantity), after: 0, actor: req.inventoryUser.username
@@ -466,6 +492,7 @@ app.delete("/api/products/:id", users.requireCurrentAdmin, async (req, res) => {
 
     res.json({ message: "Product deleted successfully" });
   } catch (error) {
+    if(error.code === "ER_DUP_ENTRY") return res.status(409).json({message:"SKU already exists"});
     if (error.status) return res.status(error.status).json({ message: error.message });
     console.error(error.message);
     res.status(500).json({ message: "Unable to delete product" });
@@ -522,11 +549,22 @@ async function startServer() {
     await db.query("SELECT id FROM tax_rates LIMIT 1");
     await db.query("SELECT partner_id, tax_id, subtotal, tax_name, tax_rate, tax_amount FROM inventory_orders LIMIT 1");
     console.log("Masters, tax and import tables ready!");
+    await db.query("SELECT order_status, returned_subtotal, returned_tax, refunded_amount FROM inventory_orders LIMIT 1");
+    await db.query("SELECT returned_quantity FROM inventory_order_items LIMIT 1");
+    for (const table of ["order_returns", "order_return_items", "app_settings", "notification_reads", "audit_logs"]) {
+      await db.query("SELECT 1 FROM " + table + " LIMIT 1");
+    }
+    await settings.getSettings();
+    console.log("Invoices, returns, settings, notifications and audit tables ready!");
 
+    await db.query("SELECT sku FROM products LIMIT 1");
+    await db.query("SELECT id FROM email_preferences LIMIT 1");
+    await db.query("SELECT id FROM email_history LIMIT 1");
     await sessionStore.onReady();
     console.log("MySQL session store ready!");
 
     app.listen(PORT, "127.0.0.1", () => {
+      email.tick(); setInterval(email.tick, 60000);
       console.log("Express server running at http://localhost:" + PORT);
     });
   } catch (error) {

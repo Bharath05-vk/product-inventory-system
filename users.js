@@ -122,6 +122,7 @@ router.delete("/users/:id", safe(async (req, res) => {
   await transaction(async conn => {
     const rows = await lockAccounts(conn, req);
     const target = targetAccount(rows, req);
+    await conn.execute("DELETE FROM notification_reads WHERE user_id = ?", [target.id]);
     await conn.execute("DELETE FROM users WHERE id = ?", [target.id]);
   });
   res.json({ message: "User deleted" });

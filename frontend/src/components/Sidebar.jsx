@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
-import { LayoutDashboard, Package, ClipboardList, ShoppingCart, Layers3, Import, ChartNoAxesCombined, Users, UserRound, ChevronDown, LogOut } from "lucide-react";
+import { LayoutDashboard, Package, ClipboardList, ShoppingCart, Layers3, Import, ChartNoAxesCombined, Users, UserRound, ChevronDown, LogOut, Settings, ShieldCheck, RotateCcw } from "lucide-react";
 import { Brand } from "./Login.jsx";
 
 function LinkItem({ to, label, icon: Icon }) {
@@ -65,10 +65,15 @@ export default function Sidebar({ user, role, onLogout }) {
           { to: "/reports/purchases", label: "Purchase report" },
           { to: "/reports/sales-outstanding", label: "Sales outstanding" },
           { to: "/reports/purchase-outstanding", label: "Purchase outstanding" },
-          { to: "/reports/purchase-details", label: "Purchase order details" }
+          { to: "/reports/purchase-details", label: "Purchase order details" },
+          { to: "/reports/returns", label: "Returns & cancellations", icon: RotateCcw }
         ]} />
 
-        {role === "admin" && <LinkItem to="/users" label="Manage users" icon={Users} />}
+        {role === "admin" && <>
+          <LinkItem to="/users" label="Manage users" icon={Users} />
+          <LinkItem to="/settings" label="Business settings" icon={Settings} />
+          <LinkItem to="/audit" label="Audit logs" icon={ShieldCheck} />
+        </>}
         <LinkItem to="/profile" label="My profile" icon={UserRound} />
       </nav>
 

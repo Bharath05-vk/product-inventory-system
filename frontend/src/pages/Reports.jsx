@@ -46,7 +46,7 @@ export function InventoryReport({ products, ready, loading, loadError, onRetry, 
 export function LowStockReport({ tableProps }) {
   return (
     <>
-      <header className="workspace-header"><div><h1>Low stock report</h1><p>Products with {LOW_STOCK_LIMIT} units or fewer, including zero.</p></div><Link to="/products" className="button button-outline">All stock items</Link></header>
+      <header className="workspace-header"><div><h1>Low stock report</h1><p>Products with {tableProps.lowStockLimit ?? LOW_STOCK_LIMIT} units or fewer, including zero.</p></div><Link to="/products" className="button button-outline">All stock items</Link></header>
       <ProductTable {...tableProps} />
     </>
   );

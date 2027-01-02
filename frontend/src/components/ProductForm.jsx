@@ -37,7 +37,7 @@ export default function ProductForm({ draft, setDraft, editing, onSave, onCancel
           <label htmlFor="quantity">Quantity</label>
           <input id="quantity" type="number" name="quantity" value={draft.quantity} onChange={update} placeholder="0" min="0" max="2147483647" step="1" required />
         </div>
-        <div className="form-actions">
+        <div className="field"><label htmlFor="sku">SKU / barcode (optional)</label><input id="sku" name="sku" value={draft.sku || ""} onChange={update} maxLength={40} pattern="[A-Za-z0-9\-]+" placeholder="ITEM-001"/></div><div className="form-actions">
           {editing && <button type="button" className="button button-outline" onClick={onCancel} disabled={busy}>Cancel</button>}
           <button className="button button-primary" type="submit" disabled={busy || unavailable || !categories.includes(draft.category)}>
             {editing ? <Save size={17} /> : <Plus size={18} />}
