@@ -1,0 +1,57 @@
+services:
+  - type: web
+    name: stockflow-backend
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: npm run start:prod
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SERVE_FRONTEND
+        value: "false"
+      - key: TRUST_PROXY
+        value: "1"
+      - key: ENABLE_SIGNUP
+        value: "false"
+      - key: ENABLE_DB_BACKUP
+        value: "false"
+      - key: EMAIL_MODE
+        value: brevo
+      - key: EMAIL_WORKER_ENABLED
+        value: "false"
+      - key: EMAIL_FROM_NAME
+        value: StockFlow
+      - key: APP_ORIGIN
+        sync: false
+      - key: TRUSTED_ORIGINS
+        sync: false
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        sync: false
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_NAME
+        sync: false
+      - key: DB_SSL
+        sync: false
+      - key: DB_SSL_CA
+        sync: false
+      - key: DB_SSL_CA_PEM
+        sync: false
+      - key: SESSION_SECRET
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_SIGNUP_CODE
+        sync: false
+      - key: STAFF_SIGNUP_CODE
+        sync: false

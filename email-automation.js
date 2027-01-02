@@ -4,7 +4,7 @@ const {safe,problem,idValue,transaction}=require('./orders');
 const {rateLimit}=require('express-rate-limit');
 const {randomUUID}=require('crypto');
 const {createInvoicePDF,loadInvoice}=require('./invoice-pdf');
-const {sendEmail}=require('./mailer');
+const {sendEmail,isEmailConfigured,getEmailMode}=require('./mailer');
 const {getSettings}=require('./settings');
 const router=express.Router();
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -42,13 +42,16 @@ router.put('/email/preferences',safe(async(req,res)=>{const keys=['stock_enabled
 router.get('/email/history',safe(async(req,res)=>{const [r]=await db.query('SELECT id,recipient,subject,status,error,attachment_name,created_at,sent_at FROM email_history ORDER BY id DESC LIMIT 100');res.json(r);}));
 const emailLimiter=rateLimit({windowMs:60000,limit:10,message:{message:"Too many email requests. Try again in a minute."}});
 function emailReady(req,res,next){
-  if(process.env.EMAIL_WORKER_ENABLED === "false" || !process.env.EMAIL_USER || !process.env.EMAIL_PASS)
-    return res.status(503).json({message:"Email worker is disabled or SMTP credentials are missing."});
+  if(process.env.EMAIL_WORKER_ENABLED === "false" || !isEmailConfigured()){
+    let mode="email";
+    try{mode=getEmailMode();}catch{}
+    return res.status(503).json({message:"Email worker is disabled or "+mode+" email credentials are missing."});
+  }
   next();
 }
 router.post('/email/test',emailLimiter,emailReady,safe(async(req,res)=>{
   if(!await enqueue('test:'+randomUUID(),process.env.ADMIN_EMAIL,'StockFlow test','<p>Email queue test.</p>'))
-    throw problem(400,"Configure a valid ADMIN_EMAIL in .env");
+    throw problem(400,"Configure a valid ADMIN_EMAIL environment variable");
   res.json({message:'Test queued'});
 }));
 router.post('/email/retry/:id',emailLimiter,emailReady,safe(async(req,res)=>{

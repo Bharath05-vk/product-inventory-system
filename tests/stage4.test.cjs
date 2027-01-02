@@ -110,3 +110,112 @@ async function testEmailQueue() {
   console.log("PASS: manual invoice stores PDF in queue and sends identical PDF bytes (simulated SMTP).");
 }
 testEmailQueue().catch(error=>{console.error(error);process.exitCode=1;});
+
+async function testDualModeConfig() {
+  const savedEnv = { ...process.env };
+  const origFetch = global.fetch;
+  try {
+    // db-config TLS verification checks
+    const dbConfig = require("../db-config");
+    delete process.env.DB_SSL;
+    delete process.env.DB_SSL_CA;
+    delete process.env.DB_SSL_CA_PEM;
+    assert.deepEqual(dbConfig.sslOptions(), {});
+    process.env.DB_SSL = "true";
+    assert.deepEqual(dbConfig.sslOptions(), { ssl: { rejectUnauthorized: true } });
+    process.env.DB_SSL_CA_PEM = "-----BEGIN CERTIFICATE-----\\nTEST\\n-----END CERTIFICATE-----";
+    const pemOpts = dbConfig.sslOptions();
+    assert.equal(pemOpts.ssl.rejectUnauthorized, true);
+    assert.equal(pemOpts.ssl.ca, "-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----");
+
+    // security.js multi-origin HTTPS checks in production mode
+    const secPath = require.resolve("../security");
+    delete require.cache[secPath];
+    process.env.NODE_ENV = "production";
+    process.env.APP_ORIGIN = "https://stockflow.vercel.app, https://alt.stockflow.example";
+    process.env.TRUSTED_ORIGINS = "https://custom.stockflow.example";
+    const prodSec = require("../security");
+    function prodStatus(origin, site = "same-origin") {
+      let code = 200, next = false;
+      prodSec.apiSecurity({ method: "POST", headers: { origin, "sec-fetch-site": site } },
+        { setHeader() {}, status(n) { code = n; return this; }, json() {} }, () => next = true);
+      return { code, next };
+    }
+    assert.deepEqual(prodStatus("https://stockflow.vercel.app"), { code: 200, next: true });
+    assert.deepEqual(prodStatus("https://custom.stockflow.example"), { code: 200, next: true });
+    assert.deepEqual(prodStatus("https://evil.example"), { code: 403, next: false });
+
+    delete require.cache[secPath];
+    process.env.APP_ORIGIN = "http://insecure.example";
+    assert.throws(() => require("../security"), /must use HTTPS/);
+    delete require.cache[secPath];
+
+    // mailer.js dual-mode SMTP fallback and Brevo HTTPS REST API checks
+    const mailerPath = require.resolve("../mailer");
+    delete require.cache[mailerPath];
+    const mailer = require("../mailer");
+
+    process.env.EMAIL_MODE = "smtp";
+    delete process.env.EMAIL_FROM;
+    process.env.EMAIL_USER = "local@example.com";
+    process.env.EMAIL_PASS = "test-pass";
+    assert.equal(mailer.getSenderAddress(), "local@example.com");
+    assert.equal(mailer.isEmailConfigured(), true);
+
+    process.env.EMAIL_MODE = "brevo";
+    delete process.env.EMAIL_FROM;
+    process.env.BREVO_API_KEY = "super-secret-brevo-key";
+    assert.equal(mailer.getSenderAddress(), "");
+    assert.equal(mailer.isEmailConfigured(), false);
+    await assert.rejects(() => mailer.verifyEmail(), /EMAIL_FROM/);
+
+    process.env.EMAIL_FROM = "verified@example.com";
+    process.env.EMAIL_FROM_NAME = "StockFlow Cloud";
+    assert.equal(mailer.isEmailConfigured(), true);
+
+    let capturedUrl, capturedOptions;
+    global.fetch = async (url, options) => {
+      capturedUrl = url;
+      capturedOptions = options;
+      return { ok: true, json: async () => ({ messageId: "<brevo-test-id>" }) };
+    };
+    const samplePdf = Buffer.from("%PDF-1.4 sample");
+    const sent = await mailer.sendEmail(
+      "customer@example.com",
+      "Invoice #42",
+      "<p>Attached</p>",
+      [{ filename: "INV-SO-0042.pdf", content: samplePdf, contentType: "application/pdf" }]
+    );
+    assert.equal(sent.messageId, "<brevo-test-id>");
+    assert.equal(capturedUrl, "https://api.brevo.com/v3/smtp/email");
+    assert.equal(capturedOptions.method, "POST");
+    assert.equal(capturedOptions.headers["api-key"], "super-secret-brevo-key");
+    const body = JSON.parse(capturedOptions.body);
+    assert.deepEqual(body.sender, { name: "StockFlow Cloud", email: "verified@example.com" });
+    assert.deepEqual(body.to, [{ email: "customer@example.com" }]);
+    assert.equal(body.attachment[0].name, "INV-SO-0042.pdf");
+    assert.equal(body.attachment[0].content, samplePdf.toString("base64"));
+
+    global.fetch = async () => ({
+      ok: false,
+      status: 401,
+      json: async () => ({ message: "Key not valid" })
+    });
+    await assert.rejects(
+      () => mailer.sendEmail("customer@example.com", "Fail", "<p>x</p>"),
+      error => error.message.includes("HTTP 401") && !error.message.includes("super-secret-brevo-key")
+    );
+
+    process.env.EMAIL_MODE = "unknown";
+    assert.throws(() => mailer.getEmailMode(), /Unsupported EMAIL_MODE/);
+
+    console.log("PASS: dual-mode TLS, multi-origin HTTPS security, SMTP fallback and Brevo REST PDF API (mocked).");
+  } finally {
+    global.fetch = origFetch;
+    for (const k of Object.keys(process.env)) {
+      if (!(k in savedEnv)) delete process.env[k];
+    }
+    Object.assign(process.env, savedEnv);
+  }
+}
+testDualModeConfig().catch(error=>{console.error(error);process.exitCode=1;});

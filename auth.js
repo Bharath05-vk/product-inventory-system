@@ -71,7 +71,12 @@ router.get("/me", (req, res) => {
 router.post("/logout", (req, res) => {
   req.session.destroy(error => {
     if (error) return res.status(500).json({ message: "Logout failed" });
-    res.clearCookie("stockflow.sid", { path: "/" });
+    res.clearCookie("stockflow.sid", {
+      path: "/",
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "strict"
+    });
     res.json({ message: "Logged out successfully" });
   });
 });

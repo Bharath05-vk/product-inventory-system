@@ -3,8 +3,13 @@ const production = process.env.NODE_ENV === "production";
 const origins = new Set(["http://localhost:3000", "http://127.0.0.1:3000",
   "http://localhost:5173", "http://127.0.0.1:5173"]);
 if (production) origins.clear();
-if (process.env.APP_ORIGIN) {
-  const url = new URL(process.env.APP_ORIGIN);
+const configuredOrigins = [process.env.APP_ORIGIN, process.env.TRUSTED_ORIGINS]
+  .filter(Boolean)
+  .flatMap(value => value.split(","))
+  .map(value => value.trim())
+  .filter(Boolean);
+for (const entry of configuredOrigins) {
+  const url = new URL(entry);
   if (production && url.protocol !== "https:") throw new Error("Production APP_ORIGIN must use HTTPS");
   origins.add(url.origin);
 }

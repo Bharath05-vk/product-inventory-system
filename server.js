@@ -56,9 +56,13 @@ app.use(session({
 }));
 
 app.use(audit.auditMiddleware);
-// Serve the React build in production; keep Vite localhost workflow unchanged.
+// Serve the React build in combined production mode; skip for API-only hosts like Render.
 const frontend = path.join(__dirname, "frontend", "dist");
-if (security.production) app.use(express.static(frontend));
+const serveFrontend = security.production && (
+  process.env.SERVE_FRONTEND === "true" ||
+  (process.env.SERVE_FRONTEND !== "false" && fs.existsSync(path.join(frontend, "index.html")))
+);
+if (serveFrontend) app.use(express.static(frontend));
 app.get("/healthz", (req,res) => res.json({ status: "ok" }));
 
 // Check an existing session on /me before returning its role.
@@ -524,8 +528,8 @@ app.use("/api", (req, res) => {
   res.status(404).json({ message: "API route not found" });
 });
 
-// React Router deep links (including direct invoice links) use index.html.
-if (security.production) app.get(/.*/, (req,res) => res.sendFile(path.join(frontend,"index.html")));
+// React Router deep links (including direct invoice links) use index.html when serving the frontend.
+if (serveFrontend) app.get(/.*/, (req,res) => res.sendFile(path.join(frontend,"index.html")));
 
 // Error-handling middleware.
 app.use((err, req, res, next) => {
@@ -583,7 +587,7 @@ async function startServer() {
     await db.query("SELECT sku FROM products LIMIT 1");
     await db.query("SELECT id FROM email_preferences LIMIT 1");
     await db.query("SELECT attachment_name, attachment FROM email_history LIMIT 0");
-    if (security.production && !fs.existsSync(path.join(frontend,"index.html")))
+    if (process.env.SERVE_FRONTEND === "true" && !fs.existsSync(path.join(frontend,"index.html")))
       throw new Error("Build the React frontend before starting production: npm ci && npm run build inside frontend");
     await sessionStore.onReady();
     console.log("MySQL session store ready!");
