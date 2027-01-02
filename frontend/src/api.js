@@ -32,7 +32,7 @@ export async function apiRequest(
   // Check expired or missing session
   if (
     response.status === 401 &&
-    url.startsWith("/api/products")
+    url.startsWith("/api/") && !["/api/login", "/api/signup", "/api/me"].includes(url)
   ) {
 
     window.dispatchEvent(

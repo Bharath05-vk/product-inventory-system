@@ -1,0 +1,12 @@
+.master-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin-top:20px; }
+.master-actions { display:flex; gap:10px; align-items:center; justify-content:flex-end; flex-wrap:wrap; grid-column:1/-1; }
+.master-table { min-width:530px; }
+.master-table .wrap-cell { max-width:240px; }
+.master-history { margin-bottom:20px; }
+.order-party-tax { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; align-items:end; margin-bottom:16px; }
+.order-party-tax .order-party { max-width:none; margin:0; }
+.order-tax-summary { display:flex; flex-wrap:wrap; gap:14px; margin:14px 0; padding:13px; border-radius:8px; background:#f3f7f8; font-size:13px; color:#415667; }
+.import-drop-label { display:grid; gap:12px; justify-items:center; padding:24px 15px; margin:18px 0; color:#087f79; border:1px dashed #9dbfbb; border-radius:10px; background:#f4faf8; overflow-wrap:anywhere; }
+.import-drop-label input { max-width:420px; height:auto; padding:10px; color:#263c48; background:#fff; }
+.import-actions { margin-top:15px; }
+@media(max-width:650px) { .master-form,.order-party-tax { grid-template-columns:1fr; } .master-actions .button { flex:1; } }

@@ -50,7 +50,11 @@ export default function App() {
 
     } catch (error) {
 
-      setError(error.message);
+      if (error.message.includes("Please login again") || error.message === "Please login first") {
+        setUser(null);
+      } else {
+        setError(error.message);
+      }
 
     } finally {
 

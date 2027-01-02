@@ -1,0 +1,8 @@
+.category-form { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-end; margin-top: 20px; }
+.category-form .field { flex: 1; min-width: min(100%, 240px); }
+.category-form-actions { display: flex; gap: 9px; flex-wrap: wrap; }
+.category-management-table { min-width: 500px; }
+.category-management-table .product-name strong { white-space: normal; overflow-wrap: anywhere; max-width: 350px; }
+.category-unused { background: #edf1f4; color: #657889; }
+.category-note { padding: 15px 21px; color: #647587; font-size: 12px; border-top: 1px solid #edf1f4; line-height: 1.5; }
+@media (max-width: 620px) { .category-form-actions { width: 100%; } .category-form-actions .button { flex: 1; } }

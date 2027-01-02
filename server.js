@@ -1,4 +1,3 @@
-
 const express = require("express");
 const path = require("path");
 const session = require("express-session");
@@ -6,34 +5,29 @@ const MySQLStore = require("express-mysql-session")(session);
 
 const db = require("./db");
 const auth = require("./auth");
+const orders = require("./orders");
+const users = require("./users");
+const masters = require("./masters");
+const productImport = require("./import-products");
 
 const app = express();
 const PORT = 3000;
 
-// Check session secret
 if (!process.env.SESSION_SECRET) {
   console.error("SESSION_SECRET is missing in .env");
   process.exit(1);
 }
 
-// JSON middleware
-app.use(express.json());
+app.use(express.json({ limit: "512kb" }));
 
-// Create MySQL session store
 const sessionStore = new MySQLStore({}, db);
 
-// Session middleware
 app.use(session({
   name: "stockflow.sid",
-
   secret: process.env.SESSION_SECRET,
-
   store: sessionStore,
-
   resave: false,
-
   saveUninitialized: false,
-
   cookie: {
     httpOnly: true,
     secure: false,
@@ -42,25 +36,201 @@ app.use(session({
   }
 }));
 
-// Serve existing frontend files
-app.use(express.static(
-  path.join(__dirname, "public")
-));
+app.use(express.static(path.join(__dirname, "public")));
 
-// Authentication routes
+// Check an existing session on /me before returning its role.
+// Existing login, signup and logout routes are otherwise unchanged.
+app.use("/api/me", (req, res, next) => {
+  if (req.session?.user) {
+    return users.requireCurrentUser(req, res, next);
+  }
+  next();
+});
 app.use("/api", auth.router);
 
-// Protect all product APIs
-app.use("/api/products", auth.requireLogin);
+// Both Admin and Staff must log in to access these APIs.
+app.use("/api/products", auth.requireLogin, users.requireCurrentUser);
+app.use("/api/categories", auth.requireLogin, users.requireCurrentUser);
+app.use("/api/orders", auth.requireLogin, users.requireCurrentUser);
+app.use("/api/movements", auth.requireLogin, users.requireCurrentUser);
+app.use("/api/users", auth.requireLogin, users.requireCurrentUser, users.requireCurrentAdmin);
+app.use("/api/partners", auth.requireLogin, users.requireCurrentUser);
+app.use("/api/taxes", auth.requireLogin, users.requireCurrentUser);
+app.use("/api/import", auth.requireLogin, users.requireCurrentUser, users.requireCurrentAdmin);
+app.use("/api", masters.router);
+app.use("/api", productImport.router);
+app.use("/api", orders.router);
+app.use("/api", users.router);
 
-// Validate product details
+function validId(id) {
+  return /^\d+$/.test(id) &&
+    Number.isSafeInteger(Number(id)) &&
+    Number(id) > 0;
+}
+
+// CATEGORY VALIDATION
+
+function validateCategory(data) {
+  if (
+    !data ||
+    typeof data.name !== "string" ||
+    !data.name.trim() ||
+    data.name.trim().length > 100
+  ) {
+    return "Category name must contain 1 to 100 characters";
+  }
+
+  return null;
+}
+
+// Convert a submitted category name to the name stored in MySQL.
+async function findCategory(name) {
+  const [rows] = await db.execute(
+    "SELECT name FROM categories WHERE name = ?",
+    [name.trim()]
+  );
+
+  return rows.length ? rows[0].name : null;
+}
+
+// CATEGORY CRUD
+
+// GET: View categories and the number of product records per category.
+app.get("/api/categories", async (req, res) => {
+  try {
+    const [rows] = await db.query(
+      `SELECT c.id, c.name, COUNT(p.id) AS productCount
+       FROM categories c
+       LEFT JOIN products p ON p.category = c.name
+       GROUP BY c.id, c.name
+       ORDER BY c.name ASC`
+    );
+
+    res.json(rows.map(c => ({
+      ...c,
+      productCount: Number(c.productCount)
+    })));
+  } catch (error) {
+    console.error(error.message);
+    res.status(500).json({ message: "Unable to load categories" });
+  }
+});
+
+// POST: Add category (Admin only).
+app.post("/api/categories", users.requireCurrentAdmin, async (req, res) => {
+  try {
+    const error = validateCategory(req.body);
+
+    if (error) {
+      return res.status(400).json({ message: error });
+    }
+
+    const name = req.body.name.trim();
+
+    const [result] = await db.execute(
+      "INSERT INTO categories (name) VALUES (?)",
+      [name]
+    );
+
+    res.status(201).json({
+      id: result.insertId,
+      name,
+      productCount: 0
+    });
+  } catch (error) {
+    if (error.code === "ER_DUP_ENTRY") {
+      return res.status(409).json({ message: "Category already exists" });
+    }
+
+    console.error(error.message);
+    res.status(500).json({ message: "Unable to add category" });
+  }
+});
+
+// PUT: Rename category (Admin only).
+// The MySQL foreign key ON UPDATE CASCADE updates linked products.
+app.put("/api/categories/:id", users.requireCurrentAdmin, async (req, res) => {
+  try {
+    if (!validId(req.params.id)) {
+      return res.status(400).json({ message: "Invalid category ID" });
+    }
+
+    const error = validateCategory(req.body);
+
+    if (error) {
+      return res.status(400).json({ message: error });
+    }
+
+    const id = Number(req.params.id);
+    const name = req.body.name.trim();
+
+    const [result] = await db.execute(
+      "UPDATE categories SET name = ? WHERE id = ?",
+      [name, id]
+    );
+
+    if (result.affectedRows === 0) {
+      const [existing] = await db.execute(
+        "SELECT id FROM categories WHERE id = ?",
+        [id]
+      );
+
+      if (existing.length === 0) {
+        return res.status(404).json({ message: "Category not found" });
+      }
+    }
+
+    res.json({ id, name, message: "Category updated successfully" });
+  } catch (error) {
+    if (error.code === "ER_DUP_ENTRY") {
+      return res.status(409).json({ message: "Category already exists" });
+    }
+
+    console.error(error.message);
+    res.status(500).json({ message: "Unable to update category" });
+  }
+});
+
+// DELETE: Delete unused category (Admin only).
+// MySQL ON DELETE RESTRICT prevents deletion of categories in use.
+app.delete("/api/categories/:id", users.requireCurrentAdmin, async (req, res) => {
+  try {
+    if (!validId(req.params.id)) {
+      return res.status(400).json({ message: "Invalid category ID" });
+    }
+
+    const id = Number(req.params.id);
+
+    const [result] = await db.execute(
+      "DELETE FROM categories WHERE id = ?",
+      [id]
+    );
+
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ message: "Category not found" });
+    }
+
+    res.json({ message: "Category deleted successfully" });
+  } catch (error) {
+    if (error.code === "ER_ROW_IS_REFERENCED_2" ||
+        error.code === "ER_ROW_IS_REFERENCED") {
+      return res.status(409).json({
+        message: "Cannot delete category because products are using it"
+      });
+    }
+
+    console.error(error.message);
+    res.status(500).json({ message: "Unable to delete category" });
+  }
+});
+
+// PRODUCT VALIDATION
+
 function validateProduct(data) {
-
   if (!data || typeof data !== "object") {
     return "Invalid product data";
   }
 
-  // Validate name
   if (
     typeof data.name !== "string" ||
     !data.name.trim() ||
@@ -69,7 +239,6 @@ function validateProduct(data) {
     return "Product name must contain 1 to 15 characters";
   }
 
-  // Validate category
   if (
     typeof data.category !== "string" ||
     !data.category.trim() ||
@@ -78,7 +247,6 @@ function validateProduct(data) {
     return "Invalid category";
   }
 
-  // Validate numeric input types
   if (
     !["number", "string"].includes(typeof data.price) ||
     !["number", "string"].includes(typeof data.quantity) ||
@@ -91,7 +259,6 @@ function validateProduct(data) {
   const price = Number(data.price);
   const quantity = Number(data.quantity);
 
-  // Validate price
   if (
     !Number.isFinite(price) ||
     price < 0 ||
@@ -100,7 +267,6 @@ function validateProduct(data) {
     return "Invalid price";
   }
 
-  // Validate quantity
   if (
     !Number.isInteger(quantity) ||
     quantity < 0 ||
@@ -112,19 +278,11 @@ function validateProduct(data) {
   return null;
 }
 
-// Validate product ID
-function validId(id) {
-  return /^\d+$/.test(id) &&
-    Number.isSafeInteger(Number(id)) &&
-    Number(id) > 0;
-}
+// PRODUCT CRUD
 
-// GET: Read all products
-// Admin and Staff
+// GET: Read products (Admin and Staff).
 app.get("/api/products", async (req, res) => {
-
   try {
-
     const [rows] = await db.query(
       "SELECT * FROM products ORDER BY id DESC"
     );
@@ -135,46 +293,47 @@ app.get("/api/products", async (req, res) => {
     }));
 
     res.json(products);
-
   } catch (error) {
-
     console.error(error.message);
-
-    res.status(500).json({
-      message: "Unable to load products"
-    });
+    res.status(500).json({ message: "Unable to load products" });
   }
 });
 
-// POST: Add new product
-// Admin and Staff
+// POST: Add product (Admin and Staff).
 app.post("/api/products", async (req, res) => {
-
   try {
-
     const error = validateProduct(req.body);
 
     if (error) {
-      return res.status(400).json({
-        message: error
-      });
+      return res.status(400).json({ message: error });
     }
 
     const name = req.body.name.trim();
-    const category = req.body.category.trim();
 
-    const price = Number(
-      Number(req.body.price).toFixed(2)
-    );
+    // Only allow existing categories.
+    const category = await findCategory(req.body.category);
 
+    if (!category) {
+      return res.status(400).json({
+        message: "Select an existing category"
+      });
+    }
+
+    const price = Number(Number(req.body.price).toFixed(2));
     const quantity = Number(req.body.quantity);
 
-    const [result] = await db.execute(
-      `INSERT INTO products
-       (name, category, price, quantity)
-       VALUES (?, ?, ?, ?)`,
-      [name, category, price, quantity]
-    );
+    const result = await orders.transaction(async conn => {
+      const [inserted] = await conn.execute(
+        `INSERT INTO products (name, category, price, quantity)
+         VALUES (?, ?, ?, ?)`,
+        [name, category, price, quantity]
+      );
+      if (quantity > 0) await orders.movement(conn, {
+        productId: inserted.insertId, productName: name, type: "opening",
+        change: quantity, after: quantity, actor: req.inventoryUser.username
+      });
+      return inserted;
+    });
 
     res.status(201).json({
       id: result.insertId,
@@ -183,193 +342,196 @@ app.post("/api/products", async (req, res) => {
       price,
       quantity
     });
-
   } catch (error) {
+    // The category may have been deleted or renamed after the lookup.
+    if (error.code === "ER_NO_REFERENCED_ROW_2") {
+      return res.status(400).json({
+        message: "Category changed. Please select an existing category"
+      });
+    }
 
     console.error(error.message);
-
-    res.status(500).json({
-      message: "Unable to add product"
-    });
+    res.status(500).json({ message: "Unable to add product" });
   }
 });
 
-// PUT: Update product
-// Admin and Staff
+// PUT: Update product (Admin and Staff).
 app.put("/api/products/:id", async (req, res) => {
-
   try {
-
     if (!validId(req.params.id)) {
-      return res.status(400).json({
-        message: "Invalid product ID"
-      });
+      return res.status(400).json({ message: "Invalid product ID" });
     }
 
     const id = Number(req.params.id);
-
     const error = validateProduct(req.body);
 
     if (error) {
-      return res.status(400).json({
-        message: error
-      });
+      return res.status(400).json({ message: error });
     }
 
     const name = req.body.name.trim();
-    const category = req.body.category.trim();
+    const category = await findCategory(req.body.category);
 
-    const price = Number(
-      Number(req.body.price).toFixed(2)
-    );
+    if (!category) {
+      return res.status(400).json({
+        message: "Select an existing category"
+      });
+    }
 
+    const price = Number(Number(req.body.price).toFixed(2));
     const quantity = Number(req.body.quantity);
 
-    const [result] = await db.execute(
-      `UPDATE products
-       SET name = ?,
-           category = ?,
-           price = ?,
-           quantity = ?
-       WHERE id = ?`,
-      [name, category, price, quantity, id]
-    );
-
-    if (result.affectedRows === 0) {
-
-      const [existing] = await db.execute(
-        "SELECT id FROM products WHERE id = ?",
-        [id]
+    await orders.transaction(async conn => {
+      const [rows] = await conn.execute(
+        "SELECT id, quantity FROM products WHERE id = ? FOR UPDATE", [id]
       );
-
-      if (existing.length === 0) {
-        return res.status(404).json({
-          message: "Product not found"
-        });
+      if (!rows.length) throw orders.problem(404, "Product not found");
+      const previous = Number(rows[0].quantity);
+      // An old edit must not overwrite stock changed by a new purchase/sale.
+      if (req.body.expectedQuantity === undefined ? quantity !== previous :
+          !Number.isInteger(req.body.expectedQuantity) || req.body.expectedQuantity !== previous) {
+        throw orders.problem(409, "Stock changed. Refresh and edit the product again.");
       }
-    }
-
-    res.json({
-      id,
-      name,
-      category,
-      price,
-      quantity
+      await conn.execute(
+        "UPDATE products SET name = ?, category = ?, price = ?, quantity = ? WHERE id = ?",
+        [name, category, price, quantity, id]
+      );
+      if (quantity !== previous) await orders.movement(conn, {
+        productId: id, productName: name, type: "adjustment",
+        change: quantity - previous, after: quantity, actor: req.inventoryUser.username
+      });
     });
 
+    res.json({ id, name, category, price, quantity });
   } catch (error) {
+    if (error.status) return res.status(error.status).json({ message: error.message });
+    if (error.code === "ER_NO_REFERENCED_ROW_2") {
+      return res.status(400).json({
+        message: "Category changed. Please select an existing category"
+      });
+    }
 
     console.error(error.message);
-
-    res.status(500).json({
-      message: "Unable to update product"
-    });
+    res.status(500).json({ message: "Unable to update product" });
   }
 });
 
-// DELETE: Delete product
-// Admin only
-app.delete(
-  "/api/products/:id",
-  auth.requireAdmin,
-  async (req, res) => {
-
-    try {
-
-      if (!validId(req.params.id)) {
-        return res.status(400).json({
-          message: "Invalid product ID"
-        });
-      }
-
-      const id = Number(req.params.id);
-
-      const [result] = await db.execute(
-        "DELETE FROM products WHERE id = ?",
-        [id]
-      );
-
-      if (result.affectedRows === 0) {
-
-        return res.status(404).json({
-          message: "Product not found"
-        });
-      }
-
-      res.json({
-        message: "Product deleted successfully"
-      });
-
-    } catch (error) {
-
-      console.error(error.message);
-
-      res.status(500).json({
-        message: "Unable to delete product"
-      });
+// PATCH: Adjust quantity by one, without overwriting concurrent orders.
+app.patch("/api/products/:id/stock", async (req, res) => {
+  try {
+    if (!validId(req.params.id) || ![-1, 1].includes(req.body?.delta)) {
+      return res.status(400).json({ message: "Invalid stock adjustment" });
     }
+    const id = Number(req.params.id);
+    const delta = req.body.delta;
+    const quantity = await orders.transaction(async conn => {
+      const [rows] = await conn.execute(
+        "SELECT name, quantity FROM products WHERE id = ? FOR UPDATE", [id]
+      );
+      if (!rows.length) throw orders.problem(404, "Product not found");
+      const after = Number(rows[0].quantity) + delta;
+      if (after < 0 || after > 2147483647) throw orders.problem(409, "Stock limit reached");
+      await conn.execute("UPDATE products SET quantity = ? WHERE id = ?", [after, id]);
+      await orders.movement(conn, {
+        productId: id, productName: rows[0].name, type: "adjustment",
+        change: delta, after, actor: req.inventoryUser.username
+      });
+      return after;
+    });
+    res.json({ id, quantity });
+  } catch (error) {
+    if (!error.status) console.error(error.message);
+    res.status(error.status || 500).json({ message: error.status ? error.message : "Unable to adjust stock" });
   }
-);
-
-// Handle unknown API routes
-app.use("/api", (req, res) => {
-
-  res.status(404).json({
-    message: "API route not found"
-  });
-
 });
 
-// Error-handling middleware
-app.use((err, req, res, next) => {
+// DELETE: Delete product (Admin only).
+app.delete("/api/products/:id", users.requireCurrentAdmin, async (req, res) => {
+  try {
+    if (!validId(req.params.id)) {
+      return res.status(400).json({ message: "Invalid product ID" });
+    }
 
-  if (err.type === "entity.parse.failed") {
-
-    return res.status(400).json({
-      message: "Invalid JSON"
+    const id = Number(req.params.id);
+    await orders.transaction(async conn => {
+      const [rows] = await conn.execute("SELECT name, quantity FROM products WHERE id = ? FOR UPDATE", [id]);
+      if (!rows.length) throw orders.problem(404, "Product not found");
+      const product = rows[0];
+      await orders.movement(conn, {
+        productId: id, productName: product.name, type: "deletion",
+        change: -Number(product.quantity), after: 0, actor: req.inventoryUser.username
+      });
+      await conn.execute("DELETE FROM products WHERE id = ?", [id]);
     });
 
+    res.json({ message: "Product deleted successfully" });
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ message: error.message });
+    console.error(error.message);
+    res.status(500).json({ message: "Unable to delete product" });
+  }
+});
+
+// Handle unknown API routes.
+app.use("/api", (req, res) => {
+  res.status(404).json({ message: "API route not found" });
+});
+
+// Error-handling middleware.
+app.use((err, req, res, next) => {
+  if (err.type === "entity.parse.failed") {
+    return res.status(400).json({ message: "Invalid JSON" });
   }
 
   console.error(err.message);
-
   res.status(err.status || 500).json({
     message: "Request could not be processed"
   });
-
 });
 
-// Verify database and start server
+// Verify the database and start the server.
 async function startServer() {
-
   try {
-
     await db.query("SELECT 1");
-
     console.log("MySQL connected successfully!");
 
-    // Verify MySQL session store
-    await sessionStore.onReady();
+    // Refuse to run until the category relationship is installed.
+    const [constraints] = await db.query(
+      `SELECT CONSTRAINT_NAME
+       FROM information_schema.REFERENTIAL_CONSTRAINTS
+       WHERE CONSTRAINT_SCHEMA = DATABASE()
+         AND TABLE_NAME = 'products'
+         AND REFERENCED_TABLE_NAME = 'categories'
+         AND CONSTRAINT_NAME = 'fk_products_category'
+         AND UPDATE_RULE = 'CASCADE'
+         AND DELETE_RULE IN ('RESTRICT', 'NO ACTION')`
+    );
 
+    if (constraints.length === 0) {
+      throw new Error("Run the Phase 7 category foreign key SQL first");
+    }
+
+    console.log("Category relationship ready!");
+    await db.query("SELECT session_version FROM users LIMIT 1");
+    await db.query("SELECT id FROM inventory_orders LIMIT 1");
+    await db.query("SELECT id FROM inventory_order_items LIMIT 1");
+    await db.query("SELECT id FROM inventory_payments LIMIT 1");
+    await db.query("SELECT id FROM stock_movements LIMIT 1");
+    console.log("Order and stock history tables ready!");
+    await db.query("SELECT id FROM business_partners LIMIT 1");
+    await db.query("SELECT id FROM tax_rates LIMIT 1");
+    await db.query("SELECT partner_id, tax_id, subtotal, tax_name, tax_rate, tax_amount FROM inventory_orders LIMIT 1");
+    console.log("Masters, tax and import tables ready!");
+
+    await sessionStore.onReady();
     console.log("MySQL session store ready!");
 
     app.listen(PORT, "127.0.0.1", () => {
-
-      console.log(
-        `Express server running at http://localhost:${PORT}`
-      );
-
+      console.log("Express server running at http://localhost:" + PORT);
     });
-
   } catch (error) {
-
-    console.error(
-      "Server startup failed:",
-      error.message
-    );
-
+    console.error("Server startup failed:", error.message);
     process.exit(1);
-
   }
 }
 

@@ -1,7 +1,8 @@
 import { Plus, Save, X } from 'lucide-react';
-import { CATEGORIES } from '../api.js';
 
-export default function ProductForm({ draft, setDraft, editing, onSave, onCancel, busy, categories }) {
+export default function ProductForm({ draft, setDraft, editing, onSave, onCancel, busy, categories = [], categoriesLoading, categoriesError }) {
+  const unavailable = categoriesLoading || !!categoriesError || categories.length === 0;
+
   function update(event) {
     const { name, value } = event.target;
     setDraft(old => ({ ...old, [name]: value }));
@@ -23,9 +24,9 @@ export default function ProductForm({ draft, setDraft, editing, onSave, onCancel
         </div>
         <div className="field">
           <label htmlFor="category">Category</label>
-          <select id="category" name="category" value={draft.category} onChange={update} required>
-            <option value="">Select category</option>
-            {(categories || CATEGORIES).map(c => <option value={c} key={c}>{c}</option>)}
+          <select id="category" name="category" value={draft.category} onChange={update} required disabled={busy || unavailable}>
+            <option value="">{categoriesLoading ? "Loading categories…" : "Select category"}</option>
+            {categories.map(c => <option value={c} key={c}>{c}</option>)}
           </select>
         </div>
         <div className="field">
@@ -38,7 +39,7 @@ export default function ProductForm({ draft, setDraft, editing, onSave, onCancel
         </div>
         <div className="form-actions">
           {editing && <button type="button" className="button button-outline" onClick={onCancel} disabled={busy}>Cancel</button>}
-          <button className="button button-primary" type="submit" disabled={busy}>
+          <button className="button button-primary" type="submit" disabled={busy || unavailable || !categories.includes(draft.category)}>
             {editing ? <Save size={17} /> : <Plus size={18} />}
             {busy ? 'Saving…' : editing ? 'Save changes' : 'Add product'}
           </button>
