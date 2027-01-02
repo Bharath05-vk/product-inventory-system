@@ -1,0 +1,48 @@
+.workspace-alerts { gap: 8px; flex-wrap: wrap; }
+.table-pagination { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: space-between; padding: 14px 20px; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; }
+.table-pagination label,.pagination-buttons { display: flex; align-items: center; gap: 9px; }
+.table-pagination select { width: 68px; height: 36px; }
+.pagination-buttons .button { min-height: 34px; padding: 6px 10px; }
+.backup-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; }
+.backup-card { display:flex; flex-direction:column; align-items:flex-start; gap:16px; }
+.backup-card p,.backup-card li { line-height:1.6; }
+.backup-card ol { padding-left:22px; margin:0; }
+.backup-icon { background:#e4f4ef;color:#087f79;border-radius:12px;padding:12px; }
+.backup-card pre { width:100%; overflow:auto; padding:12px; background:#182e43; color:#d6e9ee; border-radius:8px; font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere; }
+.mobile-menu-toggle { display:none; color:#d3e9ee; background:transparent; border:1px solid #56727f; border-radius:8px; padding:8px; }
+.dark-theme { color-scheme:dark; color:#dfe9f1; background:#111e2c; --muted:#a7baca; --border:#34485c; --surface:#203246; --shadow:none; --teal:#087f79; }
+.dark-theme .workspace { background:#111e2c; }
+.dark-theme .panel,.dark-theme .stat-card,.dark-theme .dialog,.dark-theme .toast { background:#203246; color:#e0edf5; border-color:#34485c; }
+.dark-theme .workspace h1,.dark-theme .workspace h2,.dark-theme .workspace h3,.dark-theme .product-name,.dark-theme .price-cell,.dark-theme .field label,.dark-theme .module-stat strong { color:#e0edf5; }
+.dark-theme .workspace p,.dark-theme .workspace small,.dark-theme .muted-copy,.dark-theme .field small,.dark-theme .stat-title { color:#a7baca; }
+.dark-theme .workspace input,.dark-theme .workspace select,.dark-theme .workspace textarea,.dark-theme .button-outline,.dark-theme .quantity-button,.dark-theme .icon-button { background:#18283a; color:#dceaf3; border-color:#43596c; }
+.dark-theme .button-outline:hover,.dark-theme .quantity-button:hover,.dark-theme .icon-button:hover { background:#2d4054; }
+.dark-theme .workspace th { background:#172a3b; color:#b6c7d7; }
+.dark-theme .workspace td,.dark-theme .recent-row,.dark-theme .notification-row { border-color:#34485c; }
+.dark-theme .workspace tbody tr:hover { background:#263a4e; }
+.dark-theme .order-line,.dark-theme .category-card,.dark-theme .notification-row.unread,.dark-theme .reversal-panel,.dark-theme .order-summary,.dark-theme .report-links a { background:#293d4f; color:#dfe9f1; border-color:#43596c; }
+.dark-theme .report-links a,.dark-theme .route-link,.dark-theme .category-card span { color:#79dccc; }
+.dark-theme .workspace .product-id,.dark-theme .workspace .category-label { color:#a7baca; }
+.dark-theme .invoice-paper { color-scheme:light; background:#fff; color:#17293b; }
+.dark-theme .invoice-paper h2,.dark-theme .invoice-paper h3,.dark-theme .invoice-paper p,.dark-theme .invoice-paper small { color:#17293b; }
+.dark-theme .invoice-paper th { background:#edf5f4; color:#284b50; }
+.dark-theme .invoice-paper td { border-color:#e1e8ed; }
+@media(max-width:850px) {
+  .phase-sidebar { display:grid; grid-template-columns:1fr auto; align-items:center; gap:12px; }
+  .mobile-menu-toggle { display:grid; place-items:center; }
+  .phase-navigation { display:none; max-height:52vh; grid-column:1/-1; }
+  .phase-navigation.mobile-open { display:flex; }
+  .phase-sidebar .sidebar-footer { grid-column:1/-1; grid-row:auto; margin:0; }
+  .backup-grid { grid-template-columns:1fr; }
+}
+@media(max-width:620px) {
+  .table-pagination { padding:12px; gap:12px; }
+  .pagination-buttons { width:100%; justify-content:space-between; }
+  .workspace-alerts .button { padding:8px 10px; }
+}
+@media print { .dark-theme .invoice-paper { color:#17293b!important; background:white!important; } }
+.email-option { display:flex; gap:12px; align-items:flex-start; padding:12px 0; border-bottom:1px solid var(--border); margin-bottom:8px; }
+.email-option input[type=checkbox] { width:18px; height:18px; accent-color:#087f79; flex-shrink:0; }
+.email-option span { display:grid; gap:4px; }
+.email-option small { color:var(--muted); }
+.email-actions { margin:14px 0; }

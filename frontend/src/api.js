@@ -255,3 +255,19 @@ export function exportCSV(products) {
   }, 1000);
 
 }
+
+// Used for authenticated PDF and database backup downloads.
+export async function downloadFile(url, fallbackName) {
+  const response = await fetch(url, { credentials: "same-origin" });
+  if (response.status === 401) window.dispatchEvent(new Event("session-expired"));
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new Error(data?.message || "Download failed");
+  }
+  const file = await response.blob();
+  const filename = response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1] || fallbackName;
+  const objectUrl = URL.createObjectURL(file);
+  const link = document.createElement("a");
+  link.href = objectUrl; link.download = filename; link.click();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+}

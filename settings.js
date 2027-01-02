@@ -7,7 +7,7 @@ const router = express.Router();
 
 async function getSettings(conn = db) {
   const [rows] = await conn.execute("SELECT * FROM app_settings WHERE id = 1");
-  if (!rows.length) throw problem(500, "Run stage13.sql before starting the application");
+  if (!rows.length) throw problem(500, "Run database/migrations/stage13.sql before starting the application");
   return rows[0];
 }
 

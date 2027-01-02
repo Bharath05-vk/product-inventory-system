@@ -1,5 +1,7 @@
 const express = require("express");
 const path = require("path");
+const fs = require("node:fs");
+const security = require("./security");
 const session = require("express-session");
 const MySQLStore = require("express-mysql-session")(session);
 
@@ -16,7 +18,19 @@ const audit = require("./audit");
 
 const email = require("./email-automation");
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT || 3000);
+const HOST = process.env.HOST || (security.production ? "0.0.0.0" : "127.0.0.1");
+app.disable("x-powered-by");
+if (security.production) {
+  if (!process.env.APP_ORIGIN || (process.env.SESSION_SECRET || "").length < 32) {
+    console.error("Production requires HTTPS APP_ORIGIN and a strong SESSION_SECRET (32+ characters).");
+    process.exit(1);
+  }
+  // Set only behind a trusted reverse proxy that terminates HTTPS.
+  if (process.env.TRUST_PROXY === "1") app.set("trust proxy", 1);
+}
+app.use(security.headers);
+app.use("/api", security.apiSecurity);
 
 if (!process.env.SESSION_SECRET) {
   console.error("SESSION_SECRET is missing in .env");
@@ -35,14 +49,17 @@ app.use(session({
   saveUninitialized: false,
   cookie: {
     httpOnly: true,
-    secure: false,
+    secure: security.production,
     sameSite: "strict",
     maxAge: 8 * 60 * 60 * 1000
   }
 }));
 
 app.use(audit.auditMiddleware);
-app.use(express.static(path.join(__dirname, "public")));
+// Serve the React build in production; keep Vite localhost workflow unchanged.
+const frontend = path.join(__dirname, "frontend", "dist");
+if (security.production) app.use(express.static(frontend));
+app.get("/healthz", (req,res) => res.json({ status: "ok" }));
 
 // Check an existing session on /me before returning its role.
 // Existing login, signup and logout routes are otherwise unchanged.
@@ -68,6 +85,9 @@ for (const route of ["/api/returns", "/api/settings", "/api/profile", "/api/noti
 }
 app.use("/api/analytics", auth.requireLogin, users.requireCurrentUser);
 app.use("/api/email", auth.requireLogin, users.requireCurrentUser, users.requireCurrentAdmin);
+app.use("/api/backup", auth.requireLogin, users.requireCurrentUser, users.requireCurrentAdmin);
+app.use("/api", require("./backup").router);
+app.use("/api", require("./invoice-download"));
 app.use("/api", require("./analytics"));
 app.use("/api", email.router);
 app.use("/api", returns.router);
@@ -504,6 +524,9 @@ app.use("/api", (req, res) => {
   res.status(404).json({ message: "API route not found" });
 });
 
+// React Router deep links (including direct invoice links) use index.html.
+if (security.production) app.get(/.*/, (req,res) => res.sendFile(path.join(frontend,"index.html")));
+
 // Error-handling middleware.
 app.use((err, req, res, next) => {
   if (err.type === "entity.parse.failed") {
@@ -559,13 +582,15 @@ async function startServer() {
 
     await db.query("SELECT sku FROM products LIMIT 1");
     await db.query("SELECT id FROM email_preferences LIMIT 1");
-    await db.query("SELECT id FROM email_history LIMIT 1");
+    await db.query("SELECT attachment_name, attachment FROM email_history LIMIT 0");
+    if (security.production && !fs.existsSync(path.join(frontend,"index.html")))
+      throw new Error("Build the React frontend before starting production: npm ci && npm run build inside frontend");
     await sessionStore.onReady();
     console.log("MySQL session store ready!");
 
-    app.listen(PORT, "127.0.0.1", () => {
+    app.listen(PORT, HOST, () => {
       email.tick(); setInterval(email.tick, 60000);
-      console.log("Express server running at http://localhost:" + PORT);
+      console.log("Express server running on " + HOST + ":" + PORT);
     });
   } catch (error) {
     console.error("Server startup failed:", error.message);

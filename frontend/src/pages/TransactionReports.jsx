@@ -1,3 +1,4 @@
+import Pagination, { usePagination } from "../components/Pagination.jsx";
 import { useState } from "react";
 import { Download, RefreshCw } from "lucide-react";
 import { currency, number } from "../api.js";
@@ -25,6 +26,8 @@ export default function TransactionReports({ mode, role }) {
     const text = activity ? r.product_name + " " + r.movement_type + " " + r.created_by : orderNumber(r) + " " + r.party_name;
     return (!from || day>=from) && (!to || day<=to) && (!outstanding || Number(r.outstanding)>0) && text.toLowerCase().includes(search.trim().toLowerCase());
   }) : [];
+  const filterKey = JSON.stringify([from,to,search,mode]);
+  const pagination = usePagination(filtered, filterKey);
   const total = filtered.reduce((sum,r)=>sum + (activity ? 0 : orderAmounts(r).total),0);
   const taxes = filtered.reduce((sum,r)=>sum + (activity ? 0 : orderAmounts(r).tax),0);
   const paid = filtered.reduce((sum,r)=>sum + (activity ? 0 : orderAmounts(r).paid),0);
@@ -51,10 +54,10 @@ export default function TransactionReports({ mode, role }) {
       </div>
       {!validRange && <div className="module-message module-error">From date must not be later than To date.</div>}
       {error && <div className="module-message module-error" role="alert">{error}</div>}
-      {activity ? <div className="table-scroll"><table className="order-table"><thead><tr><th>Date</th><th>Product</th><th>Movement</th><th>Stock change</th><th>Stock after</th><th>Order</th><th>Recorded by</th></tr></thead><tbody>
-        {!loading && !error && filtered.map(r=><tr key={r.id}><td>{dateLabel(r.created_at)}</td><td>{r.product_name}</td><td className="capitalize">{r.movement_type}</td><td className={Number(r.quantity_change)>0?"positive-change":Number(r.quantity_change)<0?"negative-change":""}>{Number(r.quantity_change)>0?"+":""}{r.quantity_change}</td><td>{r.quantity_after}</td><td>{r.order_id?"#"+r.order_id:"—"}</td><td>{r.created_by}</td></tr>)}
+      {activity ? <><div className="table-scroll"><table className="order-table"><thead><tr><th>Date</th><th>Product</th><th>Movement</th><th>Stock change</th><th>Stock after</th><th>Order</th><th>Recorded by</th></tr></thead><tbody>
+        {!loading && !error && pagination.rows.map(r=><tr key={r.id}><td>{dateLabel(r.created_at)}</td><td>{r.product_name}</td><td className="capitalize">{r.movement_type}</td><td className={Number(r.quantity_change)>0?"positive-change":Number(r.quantity_change)<0?"negative-change":""}>{Number(r.quantity_change)>0?"+":""}{r.quantity_change}</td><td>{r.quantity_after}</td><td>{r.order_id?"#"+r.order_id:"—"}</td><td>{r.created_by}</td></tr>)}
         {(loading||error||!filtered.length)&&<tr><td colSpan="7" className="route-empty">{loading?"Loading movements…":error?"Movements unavailable":"No movements for this period"}</td></tr>}
-      </tbody></table></div> : <OrderTable records={filtered} loading={loading} error={error} onView={id=>{setViewId(id);window.scrollTo({top:0,behavior:"smooth"});}}/>}
+      </tbody></table></div>{!loading && !error && <Pagination controls={pagination}/>}</> : <OrderTable filterKey={filterKey} records={filtered} loading={loading} error={error} onView={id=>{setViewId(id);window.scrollTo({top:0,behavior:"smooth"});}}/>}
     </section>
     {activity && <p className="module-footnote">Stock movement history includes opening stock, purchases, sales, adjustments and reversals recorded by StockFlow.</p>}
   </>;

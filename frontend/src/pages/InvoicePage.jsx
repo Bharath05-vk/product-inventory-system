@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
-import { Printer, ArrowLeft } from "lucide-react";
-import { apiRequest, currency } from "../api.js";
+import { Printer, ArrowLeft, Download } from "lucide-react";
+import { apiRequest, currency, downloadFile } from "../api.js";
 import { orderNumber, dateLabel, orderAmounts, statusLabel } from "./OrderPages.jsx";
 
-export default function InvoicePage() {
+export default function InvoicePage({ role }) {
   const { id } = useParams();
   const [record,setRecord] = useState(null);
   const [settings,setSettings] = useState(null);
@@ -22,7 +22,7 @@ export default function InvoicePage() {
   const a=orderAmounts(record);
   const documentNumber=(sale?"INV-":"REC-")+orderNumber(record);
   return <>
-    <header className="workspace-header invoice-controls"><div><h1>{sale?"Sales invoice":"Purchase receipt"}</h1><p>Print or choose Save as PDF in the print dialog.</p></div><div className="stage-actions"><Link className="button button-outline" to={sale?"/sales":"/purchases"}><ArrowLeft size={17}/> Orders</Link><button className="button button-outline" onClick={async()=>{try{const r=await apiRequest("/api/email/order/"+id,"POST");alert(r.message)}catch(e){alert(e.message)}}}>Email invoice (Admin)</button><button className="button button-primary" onClick={()=>window.print()}><Printer size={17}/> Print / Save PDF</button></div></header>
+    <header className="workspace-header invoice-controls"><div><h1>{sale?"Sales invoice":"Purchase receipt"}</h1><p>Download a PDF, print this document, or email it to the saved contact.</p></div><div className="stage-actions"><Link className="button button-outline" to={sale?"/sales":"/purchases"}><ArrowLeft size={17}/> Orders</Link><button className="button button-outline" onClick={async()=>{try{await downloadFile("/api/orders/"+id+"/pdf",documentNumber+".pdf")}catch(e){alert(e.message)}}}><Download size={17}/> Download PDF</button>{role === "admin" && <button className="button button-outline" onClick={async()=>{try{const r=await apiRequest("/api/email/order/"+id,"POST");alert(r.message)}catch(e){alert(e.message)}}}>Email with PDF</button>}<button className="button button-primary" onClick={()=>window.print()}><Printer size={17}/> Print / Save PDF</button></div></header>
     <article className="invoice-paper" id="invoice-print">
       <div className="invoice-head"><div className="invoice-business">{settings.logo&&<img src={settings.logo} alt="Company logo"/>}<h2>{settings.company_name}</h2><p>{settings.address}</p><p>{[settings.email,settings.phone].filter(Boolean).join(" · ")}</p></div><div className="invoice-meta"><h2>{sale?"SALES INVOICE":"PURCHASE RECEIPT"}</h2><strong>{documentNumber}</strong><p>{dateLabel(record.created_at)}</p><span className={"invoice-status "+(record.order_status==="completed"?"":"reversed")}>{statusLabel(record.order_status)}</span></div></div>
       <div className="invoice-party"><small>{sale?"BILL TO":"SUPPLIER"}</small><h3>{record.party_name}</h3><p>{record.contact?.address}</p><p>{[record.contact?.email,record.contact?.phone].filter(Boolean).join(" · ")}</p><small>Order {orderNumber(record)} · Recorded by {record.created_by}</small></div>

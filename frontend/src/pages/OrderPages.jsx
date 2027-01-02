@@ -1,3 +1,4 @@
+import Pagination, { usePagination } from "../components/Pagination.jsx";
 import { useEffect, useRef, useState } from "react";
 import { Plus, Trash2, Download, Eye, Package, RefreshCw } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -72,18 +73,19 @@ function PaymentBadge({ order }) {
   </span>;
 }
 
-export function OrderTable({ records, loading, error, onView }) {
-  return <div className="table-scroll">
+export function OrderTable({ records, loading, error, onView, filterKey = "" }) {
+  const pagination = usePagination(records, filterKey);
+  return <><div className="table-scroll">
     <table className="order-table">
       <thead><tr><th>Order</th><th>Date</th><th>Supplier / Customer</th><th>Status</th><th>Net tax</th><th>Net total</th><th>Net paid</th><th>Outstanding</th><th>Payment</th><th>Actions</th></tr></thead>
-      <tbody>{!loading && !error && records.map(order => <tr key={order.id}>
+      <tbody>{!loading && !error && pagination.rows.map(order => <tr key={order.id}>
         <td><strong>{orderNumber(order)}</strong></td><td>{dateLabel(order.created_at)}</td>
         <td className="wrap-cell">{order.party_name}</td><td>{statusLabel(order.order_status)}</td><td>{currency(orderAmounts(order).tax)}</td><td>{currency(orderAmounts(order).total)}</td><td>{currency(orderAmounts(order).paid)}</td><td>{currency(order.outstanding)}</td>
         <td><PaymentBadge order={order}/></td><td><button className="icon-button" aria-label={"View " + orderNumber(order)} title="Order details" onClick={() => onView(order.id)}><Eye size={18}/></button></td>
       </tr>)}
       {(loading || error || !records.length) && <tr><td colSpan="10"><div className="empty-state"><Package size={30}/><strong>{loading ? "Loading orders…" : error ? "Orders unavailable" : "No matching orders"}</strong></div></td></tr>}</tbody>
     </table>
-  </div>;
+  </div>{!loading && !error && <Pagination controls={pagination}/>}</>;
 }
 
 export function OrderDetail({ id, isAdmin, onClose, onChanged }) {
@@ -220,7 +222,7 @@ export default function OrdersPage({ type, products, inventoryReady, role, onInv
       <div className="panel-heading table-title"><div><h2>{purchase ? "Purchase history" : "Sales history"}</h2><p>{records.length} orders</p></div><button className="button button-outline" disabled={loading} onClick={reload}><RefreshCw size={16}/> Refresh</button></div>
       <div className="table-toolbar"><input type="search" aria-label="Search orders" placeholder="Search order or party..." value={search} onChange={e=>setSearch(e.target.value)}/></div>
       {error && <div className="module-message module-error" role="alert">{error}</div>}
-      <OrderTable records={filtered} loading={loading} error={error} onView={id=>{setViewId(id);setTimeout(()=>document.querySelector(".order-detail")?.scrollIntoView({behavior:"smooth",block:"start"}),0);}}/>
+      <OrderTable filterKey={search} records={filtered} loading={loading} error={error} onView={id=>{setViewId(id);setTimeout(()=>document.querySelector(".order-detail")?.scrollIntoView({behavior:"smooth",block:"start"}),0);}}/>
     </section>
   </>;
 }

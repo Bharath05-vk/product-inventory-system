@@ -1,3 +1,4 @@
+import Pagination, { usePagination } from "./Pagination.jsx";
 import Barcode from "./Barcode.jsx";
 import { ArrowDownUp, Download, PackageSearch, Pencil, Plus, Minus, Search, Trash2, X, RefreshCw } from 'lucide-react';
 import { currency, stockStatus } from '../api.js';
@@ -7,6 +8,7 @@ export default function ProductTable({
   sort, setSort, lowOnly, setLowOnly, busy, loading, loadError,
   onRetry, onEdit, onDelete, onAdjustStock, onExport, lowStockLimit
 }) {
+  const pagination = usePagination(products, JSON.stringify([search,category,sort,lowOnly]));
   function clearFilters() {
     setSearch('');
     setCategory('');
@@ -45,7 +47,7 @@ export default function ProductTable({
         <table>
           <thead><tr><th>ID</th><th>Product</th><th>Category</th><th>Price</th><th>Quantity</th><th>Status</th><th className="actions-heading">Actions</th></tr></thead>
           <tbody>
-            {!loading && !loadError && products.map(p => {
+            {!loading && !loadError && pagination.rows.map(p => {
               const status = stockStatus(p.quantity, lowStockLimit);
               return (
                 <tr key={p.id}>
@@ -81,6 +83,7 @@ export default function ProductTable({
           </tbody>
         </table>
       </div>
+      {!loading && !loadError && <Pagination controls={pagination}/>}
     </section>
   );
 }

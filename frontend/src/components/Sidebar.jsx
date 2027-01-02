@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
-import { LayoutDashboard, Package, ClipboardList, ShoppingCart, Layers3, Import, ChartNoAxesCombined, Users, UserRound, ChevronDown, LogOut, Settings, ShieldCheck, RotateCcw } from "lucide-react";
+import { LayoutDashboard, Package, ClipboardList, ShoppingCart, Layers3, Import, ChartNoAxesCombined, Users, UserRound, ChevronDown, LogOut, Settings, ShieldCheck, RotateCcw, DatabaseBackup, Menu } from "lucide-react";
 import { Brand } from "./Login.jsx";
 
 function LinkItem({ to, label, icon: Icon }) {
@@ -37,10 +37,14 @@ function MenuGroup({ label, icon: Icon, prefix, items }) {
 }
 
 export default function Sidebar({ user, role, onLogout }) {
+  const [open,setOpen]=useState(false);
+  const {pathname}=useLocation();
+  useEffect(()=>setOpen(false),[pathname]);
   return (
     <aside className="sidebar phase-sidebar">
       <Brand />
-      <nav className="navigation phase-navigation" aria-label="Inventory navigation">
+      <button className="mobile-menu-toggle" aria-label="Toggle navigation" aria-expanded={open} onClick={()=>setOpen(v=>!v)}><Menu size={22}/></button>
+      <nav className={"navigation phase-navigation"+(open?" mobile-open":"")} aria-label="Inventory navigation">
         <LinkItem to="/dashboard" label="Dashboard" icon={LayoutDashboard} />
         <LinkItem to="/products" label="Stock items" icon={Package} />
         <LinkItem to="/purchases" label="Purchase orders" icon={ClipboardList} />
@@ -72,6 +76,7 @@ export default function Sidebar({ user, role, onLogout }) {
         {role === "admin" && <>
           <LinkItem to="/users" label="Manage users" icon={Users} />
           <LinkItem to="/settings" label="Business settings" icon={Settings} />
+          <LinkItem to="/backup" label="Backup & restore" icon={DatabaseBackup} />
           <LinkItem to="/audit" label="Audit logs" icon={ShieldCheck} />
         </>}
         <LinkItem to="/profile" label="My profile" icon={UserRound} />

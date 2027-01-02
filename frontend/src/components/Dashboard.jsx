@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { BrowserRouter, Routes, Route, Navigate, Link, useLocation, useNavigate } from "react-router-dom";
-import { AlertTriangle, Check, CircleAlert, X, Bell } from "lucide-react";
+import { AlertTriangle, Check, CircleAlert, X, Bell, Moon, Sun } from "lucide-react";
 import Sidebar from "./Sidebar.jsx";
 import Overview from "../pages/Overview.jsx";
 import Products from "../pages/Products.jsx";
@@ -17,6 +17,8 @@ import SettingsPage from "../pages/SettingsPage.jsx";
 import NotificationsPage from "../pages/NotificationsPage.jsx";
 import AuditPage from "../pages/AuditPage.jsx";
 import ReturnsReport from "../pages/ReturnsReport.jsx";
+import BackupPage from "../pages/BackupPage.jsx";
+import "../stage4.css";
 import { apiRequest, LOW_STOCK_LIMIT, emptyProduct, exportCSV, normalizeProduct } from "../api.js";
 import "../navigation.css";
 import "../categories.css";
@@ -33,6 +35,8 @@ function InventoryLayout({ user, role, onLogout }) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const isAdmin = role === "admin";
+  const [dark,setDark] = useState(()=>localStorage.getItem("stockflow-theme")==="dark");
+  useEffect(()=>{localStorage.setItem("stockflow-theme",dark?"dark":"light");},[dark]);
   const [products, setProducts] = useState([]);
   const [settings,setSettings] = useState(null);
   const [settingsError,setSettingsError] = useState("");
@@ -299,10 +303,10 @@ function InventoryLayout({ user, role, onLogout }) {
   const reportProps = { products, ready, loading, loadError, lowStockLimit, onRetry: loadProducts };
 
   return (
-    <div className="app-layout phase-layout">
+    <div className={"app-layout phase-layout"+(dark?" dark-theme":"")}>
       <Sidebar user={user} role={role} onLogout={onLogout} />
       <main className="workspace phase-workspace">
-        <div className="workspace-alerts"><Link to="/notifications" className="button button-outline notification-bell" aria-label={"Notifications, "+(alerts?.unread??0)+" unread"}><Bell size={19}/><span>Notifications</span>{!!alerts?.unread&&<strong>{alerts.unread}</strong>}</Link></div>
+        <div className="workspace-alerts"><button className="button button-outline" onClick={()=>setDark(!dark)} aria-label={dark?"Light mode":"Dark mode"}>{dark?<Sun size={18}/>:<Moon size={18}/>}<span>{dark?"Light mode":"Dark mode"}</span></button><Link to="/notifications" className="button button-outline notification-bell" aria-label={"Notifications, "+(alerts?.unread??0)+" unread"}><Bell size={19}/><span>Notifications</span>{!!alerts?.unread&&<strong>{alerts.unread}</strong>}</Link></div>
         {settingsError&&<div className="route-error" role="alert">Settings unavailable; using default threshold. <button className="button button-outline" onClick={reloadSettings}>Retry</button></div>}
         <Routes>
           <Route path="/" element={<Navigate to="/dashboard" replace />} />
@@ -323,10 +327,11 @@ function InventoryLayout({ user, role, onLogout }) {
           ))}
           <Route path="/users" element={isAdmin ? <UsersPage notify={notify}/> : <Navigate to="/dashboard" replace/>} />
           <Route path="/profile" element={<Profile user={user} role={role} />} />
-          <Route path="/invoice/:id" element={<InvoicePage key={pathname}/>} />
+          <Route path="/invoice/:id" element={<InvoicePage key={pathname} role={role}/>} />
           <Route path="/reports/returns" element={<ReturnsReport/>} />
           <Route path="/notifications" element={<NotificationsPage data={alerts} error={alertsError} reload={reloadAlerts}/>} />
           <Route path="/settings" element={isAdmin ? <SettingsPage settings={settings} onSaved={value=>{setSettings(value);reloadAlerts();}} notify={notify}/> : <Navigate to="/dashboard" replace/>} />
+          <Route path="/backup" element={isAdmin ? <BackupPage/> : <Navigate to="/dashboard" replace/>} />
           <Route path="/audit" element={isAdmin ? <AuditPage/> : <Navigate to="/dashboard" replace/>} />
           <Route path="/masters/customers" element={<MastersPage key="customer" type="customer" role={role} notify={notify}/>} />
           <Route path="/masters/suppliers" element={<MastersPage key="supplier" type="supplier" role={role} notify={notify}/>} />

@@ -13,6 +13,9 @@ const authLimiter = rateLimit({
 
 router.post("/signup", authLimiter, async (req, res) => {
   try {
+    if (process.env.NODE_ENV === "production" && process.env.ENABLE_SIGNUP !== "true") {
+      return res.status(403).json({ message: "Online signup is disabled. Ask your administrator to create an account." });
+    }
     const { username, password, role, inviteCode } = req.body || {};
     if (
       typeof username !== "string" ||
